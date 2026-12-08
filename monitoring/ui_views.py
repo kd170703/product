@@ -8,14 +8,14 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Count
-from django.http import JsonResponse
+from django.http import JsonResponse, UnreadablePostError
 from .services.periods import normalize_period_filters,classify_period
 from .services.presentation import clean_public_data,clean_public_text
 from .services.charts import build_chart_specs
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 from .models import (Indicator, Observation, Source, Topic, TopicAlias, ImportBatch, LoadRun, DataIssue, ReportSnapshot, SECTIONS)
 from .forms import (IndicatorForm, ObservationForm, SourceForm, CorrectionForm, ResolutionForm, ImportForm, TopicForm, TopicAliasForm, GptForm)
 from .services.observations import require_editor, upsert_observation, apply_correction, resolve_correction
@@ -377,19 +377,65 @@ def csrf_failure(request, reason=''):
     return render(request, 'monitoring/csrf_error.html', status=403)
 
 
+MAX_CHART_SELECTION = 10_000
+MAX_CHART_REQUEST_BYTES = 512 * 1024
+MAX_OBSERVATION_PK = 2 ** 63 - 1  # Observation uses PostgreSQL's BigAutoField.
+
+
+def _parse_chart_ids(values):
+    if not isinstance(values, list):
+        raise ValueError('Ожидался список идентификаторов наблюдений.')
+    if len(values) > MAX_CHART_SELECTION:
+        raise ValueError('Для диаграмм можно выбрать до 10 000 наблюдений.')
+
+    selected = set()
+    for value in values:
+        if isinstance(value, str) and value.isascii() and value.isdecimal():
+            digits = value.lstrip('0')
+            if not digits or len(digits) > len(str(MAX_OBSERVATION_PK)):
+                raise ValueError('Некорректный идентификатор наблюдения.')
+            value = int(digits)
+        if type(value) is not int or not 1 <= value <= MAX_OBSERVATION_PK:
+            raise ValueError('Некорректный идентификатор наблюдения.')
+        selected.add(value)
+    return selected
+
+
 @viewer_required
+@require_http_methods(['GET', 'HEAD', 'POST'])
 def chart_data(request):
-    filters=_filters(request.GET)
-    rows=filtered_observations(filters)
-    raw_ids=request.GET.get('ids','')
-    if raw_ids:
+    raw_ids = None
+    if request.method == 'POST':
+        if request.content_type != 'application/json':
+            return JsonResponse({'error': 'Отправьте список наблюдений в формате JSON.'}, status=415)
         try:
-            selected={int(x) for x in raw_ids.split(',') if x}
-            if len(selected)>10000:raise ValueError()
-        except ValueError:return JsonResponse({'error':'Некорректный список наблюдений.'},status=400)
-        rows=[r for r in rows if r['id'] in selected]
-    specs=build_chart_specs(rows,request.GET.get('chart_kind','auto'))
-    return JsonResponse({'charts':[{k:v for k,v in s.items() if k!='rows'} for s in specs],'observations_count':len(rows),'chart_count':len(specs),'message':'' if specs else 'В этой выборке нет числовых значений для диаграммы.'},json_dumps_params={'ensure_ascii':False})
+            body = request.read(MAX_CHART_REQUEST_BYTES + 1)
+            if len(body) > MAX_CHART_REQUEST_BYTES:
+                return JsonResponse({'error': 'Список наблюдений превышает допустимый размер.'}, status=413)
+            payload = json.loads(body)
+        except (ValueError, RecursionError, UnreadablePostError):
+            return JsonResponse({'error': 'Не удалось прочитать список наблюдений в формате JSON.'}, status=400)
+        if isinstance(payload, dict):
+            raw_ids = payload.get('ids')
+    elif query_ids := request.GET.get('ids'):
+        raw_ids = [value.strip() for value in query_ids.split(',') if value]
+
+    selected = None
+    if request.method == 'POST' or raw_ids is not None:
+        try:
+            selected = _parse_chart_ids(raw_ids)
+        except ValueError as exc:
+            return JsonResponse({'error': str(exc)}, status=400)
+
+    filters = _filters(request.GET)
+    rows = filtered_observations(filters, observation_ids=selected)
+    specs = build_chart_specs(rows, request.GET.get('chart_kind', 'auto'))
+    return JsonResponse({
+        'charts': [{key: value for key, value in spec.items() if key != 'rows'} for spec in specs],
+        'observations_count': len(rows),
+        'chart_count': len(specs),
+        'message': '' if specs else 'В этой выборке нет числовых значений для диаграммы.',
+    }, json_dumps_params={'ensure_ascii': False})
 
 
 @editor_required

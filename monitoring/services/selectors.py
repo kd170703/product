@@ -18,9 +18,11 @@ def display_number(value):
     return whole+(','+fraction if dot else '')
 
 
-def filtered_observations(filters,section=None):
+def filtered_observations(filters, section=None, *, observation_ids=None):
     filters=normalize_period_filters(filters)
     qs=Observation.objects.filter(indicator__is_active=True).select_related('indicator','current_version__publication__source','current_version__methodology','question_version','wave').prefetch_related('indicator__topics',Prefetch('corrections',queryset=ManualCorrection.objects.filter(active=True)))
+    if observation_ids is not None:
+        qs = qs.filter(pk__in=observation_ids)
     section=section or filters.get('section')
     if section:qs=qs.filter(indicator__section=section)
     if filters.get('topic'): qs=qs.filter(indicator__topics__slug=filters['topic'])

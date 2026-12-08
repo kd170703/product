@@ -1,0 +1,97 @@
+<section class="dashboard-charts" id="charts" aria-labelledby="charts-title">
+  <div class="section-heading">
+    <h2 id="charts-title">Диаграммы</h2>
+  </div>
+  {% if stats.observations %}
+    <details class="panel chart-builder"
+             id="chart-builder"
+             data-chart-endpoint="{% url 'monitoring:chart_data' %}"
+             data-chart-section="{{ filters.section|default:'' }}">
+      <summary class="chart-builder-toggle">Построить свои диаграммы</summary>
+      {% csrf_token %}
+      <div class="content-pad">
+        <div class="chart-builder-controls">
+          <label>
+            Вид диаграммы
+            <select id="chart-kind" name="chart_kind">
+              <option value="auto">Автоматически</option>
+              <option value="line">Динамика</option>
+              <option value="bar">Столбчатая</option>
+            </select>
+          </label>
+          <button class="button button-primary" type="button" id="build-filtered">Вся выборка</button>
+          <button class="button button-secondary" type="button" id="build-selection">
+            Отмеченные строки
+          </button>
+          <button class="text-button" type="button" id="clear-selection" hidden>Снять выделение</button>
+        </div>
+        <p class="help-text" id="chart-selection-summary" role="status"></p>
+        <div id="selected-charts"
+             class="chart-grid"
+             role="region"
+             aria-label="Построенные диаграммы"
+             tabindex="-1"></div>
+      </div>
+    </details>
+    {% if charts %}
+      <div class="chart-grid" id="charts-grid">
+        {% for chart in charts %}
+          <section class="panel chart-panel">
+            <div class="chart-heading">
+              <h3>{{ chart.title }}</h3>
+              {% if chart.unit %}<span class="unit-label">{{ chart.unit }}</span>{% endif %}
+            </div>
+            {% if chart.territory or chart.period %}
+              <p class="chart-context">
+                {{ chart.territory }}
+                {% if chart.territory and chart.period %}·{% endif %}
+                {{ chart.period_summary|default:chart.period }}
+              </p>
+            {% endif %}
+            <div class="chart-container"
+                 data-chart-index="{{ forloop.counter0 }}"
+                 role="group"
+                 aria-label="{{ chart.title }}{% if chart.unit %}. Единицы: {{ chart.unit }}{% endif %}">
+            </div>
+            <div class="chart-meta">
+              {% if chart.notes %}<p class="chart-note">{{ chart.notes }}</p>{% endif %}
+              <p class="chart-source">
+                Источник:
+                {% if chart.source_url %}
+                  <a href="{{ chart.source_url }}"
+                     target="_blank"
+                     rel="noopener noreferrer">{{ chart.source_name|default:'Исходный реестр' }}</a>
+                {% else %}
+                  {{ chart.source_name|default:'Исходный реестр' }}
+                {% endif %}
+              </p>
+            </div>
+          </section>
+        {% endfor %}
+      </div>
+      {{ charts|json_script:'chart-data' }}
+      {% if chart_page.has_other_pages %}
+        <nav class="chart-pagination" aria-label="Страницы диаграмм">
+          <span>Диаграммы {{ chart_page.start_index }}–{{ chart_page.end_index }} из {{ chart_page.paginator.count }}</span>
+          <div>
+            {% if chart_page.has_previous %}
+              <a class="button button-secondary button-small"
+                 href="?{% if chart_pagination_query %}{{ chart_pagination_query }}&amp;{% endif %}chart_page={{ chart_page.previous_page_number }}#charts">{% icon 'arrow-left' %} Назад</a>
+            {% endif %}
+            {% if chart_page.has_next %}
+              <a class="button button-secondary button-small"
+                 href="?{% if chart_pagination_query %}{{ chart_pagination_query }}&amp;{% endif %}chart_page={{ chart_page.next_page_number }}#charts">Далее {% icon 'arrow-right' %}</a>
+            {% endif %}
+          </div>
+        </nav>
+      {% endif %}
+    {% else %}
+      <p class="dashboard-chart-empty">В этой выборке нет числовых значений для диаграмм.</p>
+    {% endif %}
+  {% else %}
+    <div class="panel empty-state">
+      <h3>В этой выборке нет наблюдений</h3>
+      <p>Измените фильтры, чтобы построить диаграммы.</p>
+    </div>
+  {% endif %}
+</section>
