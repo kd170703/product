@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count
 from django.http import JsonResponse
 from .services.periods import normalize_period_filters,classify_period
@@ -20,6 +21,7 @@ from .models import (Indicator, Observation, Source, Topic, TopicAlias, ImportBa
 from .forms import (IndicatorForm, ObservationForm, SourceForm, CorrectionForm, ResolutionForm, ImportForm, TopicForm, TopicAliasForm, GptForm)
 from .services.observations import require_editor, upsert_observation, apply_correction, resolve_correction
 from .services.selectors import filtered_observations, dashboard_payload
+from .services.workers import next_due
 
 SECTION_DESCRIPTIONS = {
     'sociology': 'Результаты исследований, распределения ответов и волны опросов.',
@@ -204,17 +206,27 @@ def sources(request):
 @editor_required
 def source_edit(request, pk=None):
     _permission(request, 'change_source' if pk else 'add_source')
-    instance = get_object_or_404(Source, pk=pk) if pk else None
-    form = SourceForm(request.POST or None, instance=instance)
-    if request.method == 'POST' and form.is_valid():
-        source = form.save(commit=False)
-        if source.enabled and source.frequency != 'manual':
-            source.next_due = timezone.now()
-        else:
-            source.next_due = None
-        source.save()
-        messages.success(request, 'Источник и параметры проверки сохранены.')
-        return redirect('monitoring:sources')
+    if request.method == 'POST':
+        with transaction.atomic():
+            instance = get_object_or_404(Source.objects.select_for_update(no_key=True), pk=pk) if pk else None
+            form = SourceForm(request.POST, instance=instance)
+            if form.is_valid():
+                source = form.save(commit=False)
+                changes = set(form.changed_data)
+                schedule_fields = {'enabled', 'frequency', 'schedule_day', 'schedule_time', 'timezone'}
+                if not source.enabled or source.frequency == 'manual':
+                    if source.next_due is not None:
+                        source.next_due = None
+                        changes.add('next_due')
+                elif not pk or changes & schedule_fields:
+                    source.next_due = next_due(source)
+                    changes.add('next_due')
+                source.save(update_fields=changes if pk else None)
+                messages.success(request, 'Источник и параметры проверки сохранены.')
+                return redirect('monitoring:sources')
+    else:
+        instance = get_object_or_404(Source, pk=pk) if pk else None
+        form = SourceForm(instance=instance)
     return render(request, 'monitoring/form.html', {'form': form, 'page_title': 'Настройка источника' if pk else 'Новый источник', 'page_description': 'Адрес, загрузчик и расписание проверки. Состояние загрузки доступно в журнале.', 'active': 'sources', 'back_url': reverse('monitoring:sources')})
 
 

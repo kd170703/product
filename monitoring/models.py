@@ -25,6 +25,7 @@ class TopicAlias(models.Model):
 
 class Source(models.Model):
     name = models.CharField('Название',max_length=300)
+    bootstrap_key = models.CharField(max_length=50, unique=True, null=True, blank=True, editable=False)
     url = models.URLField('Адрес данных',max_length=2000,blank=True)
     publications_url = models.URLField('Страница публикаций',max_length=2000,blank=True)
     adapter = models.CharField('Загрузчик',max_length=50,default='xlsx',choices=[(x,x) for x in ['registry','xlsx','csv','json','cbr_deposits','cbr_cards','rosstat_income','fns_social','folder']])
