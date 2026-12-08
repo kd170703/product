@@ -311,6 +311,11 @@ def import_detail(request, pk):
     preview = batch.preview or {}
     preview=clean_public_data(preview)
     observations = preview.get('observations', [])
+    issues = preview.get('issues', [])
+    issue_messages = {
+        issue.get('key') or issue.get('code'): issue.get('message') or issue.get('description')
+        for issue in issues if isinstance(issue, dict)
+    }
     indicators = {i.get('key') or i.get('code'): i.get('name') for i in preview.get('indicators', [])}
     names = dict(Indicator.objects.filter(is_active=True).values_list('code','name'))
     rows = []
@@ -321,9 +326,22 @@ def import_detail(request, pk):
         code = row.get('indicator_code') or row.get('indicator_key')
         row['indicator_name'] = indicators.get(code) or names.get(code) or code or 'Не сопоставлен'
         row['number'] = i
-        row['source_display'] = json.dumps(row.get('source') or row.get('provenance') or {}, ensure_ascii=False)
+        source = row.get('source') or row.get('provenance') or {}
+        if isinstance(source, dict):
+            parts = [source.get('file'), source.get('sheet'), source.get('cell')]
+            if source.get('page'):
+                parts.append(f'стр. {source["page"]}')
+            row['source_display'] = ' · '.join(str(part) for part in parts if part)
+            if not row['source_display'] and source:
+                row['source_display'] = source.get('text') or source.get('url') or json.dumps(source, ensure_ascii=False)
+        else:
+            row['source_display'] = str(source)
+        row['issue_display'] = [
+            (issue_messages.get(issue) or issue) if isinstance(issue, str) else issue
+            for issue in (row.get('issues') or [])
+        ]
         rows.append(row)
-    return render(request, 'monitoring/import_detail.html', {'active': 'gpt' if batch.kind == 'gpt' else 'imports', 'batch': batch, 'preview': preview, 'preview_rows': rows, 'observations_count': len(observations), 'preview_page':preview_page, 'rows_limited':False, 'issue_total':len(preview.get('issues',[])), 'issues': preview.get('issues', [])[:100], 'errors': preview.get('errors', [])})
+    return render(request, 'monitoring/import_detail.html', {'active': 'gpt' if batch.kind == 'gpt' else 'imports', 'batch': batch, 'preview': preview, 'preview_rows': rows, 'observations_count': len(observations), 'preview_page':preview_page, 'rows_limited':False, 'issue_total':len(issues), 'issues': issues[:100], 'errors': preview.get('errors', [])})
 
 
 @viewer_required

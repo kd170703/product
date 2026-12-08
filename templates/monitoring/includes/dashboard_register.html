@@ -24,8 +24,8 @@
         {% endif %}
       </div>
     </div>
-    {% include 'monitoring/includes/data_table.html' %}
-    {% if page_obj.paginator.count %}
+    {% if rows %}
+      {% include 'monitoring/includes/data_table.html' %}
       <div class="table-pagination">
         <span>Показаны {{ page_obj.start_index }}–{{ page_obj.end_index }} из {{ page_obj.paginator.count }}</span>
         {% if page_obj.has_other_pages %}
@@ -40,6 +40,20 @@
                  href="?{% if pagination_query %}{{ pagination_query }}&amp;{% endif %}page={{ page_obj.next_page_number }}#observation-register">Далее {% icon 'arrow-right' %}</a>
             {% endif %}
           </nav>
+        {% endif %}
+      </div>
+    {% else %}
+      <div class="dashboard-empty">
+        <span class="dashboard-empty-icon" aria-hidden="true">{% icon 'database' %}</span>
+        <h3>Данных пока нет</h3>
+        {% if dashboard_has_filters %}
+          <p>Попробуйте другой период, территорию или поисковый запрос.</p>
+          <a class="button button-secondary" href="{{ request.path }}">Сбросить фильтры</a>
+        {% elif can_edit %}
+          <p>Загрузите Excel, чтобы проверить значения и построить диаграммы.</p>
+          <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импортировать Excel</a>
+        {% else %}
+          <p>Наблюдения появятся после загрузки данных.</p>
         {% endif %}
       </div>
     {% endif %}

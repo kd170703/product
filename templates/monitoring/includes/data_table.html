@@ -71,23 +71,6 @@
                aria-label="Открыть историю: {{ row.indicator_name }}">{% icon 'arrow-right' %}<span class="mobile-action-label">История</span></a>
           </td>
         </tr>
-      {% empty %}
-        <tr role="row">
-          <td colspan="7" role="cell">
-            <div class="empty-state">
-              <span class="empty-icon" aria-hidden="true">{% icon 'report' %}</span>
-              <h3>Данных пока нет</h3>
-              <p>
-                Измените фильтры или импортируйте исходный реестр.
-                <br>
-                Пропуски не заменяются нулевыми значениями.
-              </p>
-              {% if can_edit %}
-                <a class="button button-secondary" href="{% url 'monitoring:imports' %}">Импортировать данные</a>
-              {% endif %}
-            </div>
-          </td>
-        </tr>
       {% endfor %}
     </tbody>
   </table>

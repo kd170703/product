@@ -4,21 +4,25 @@
   const toggle = document.querySelector('.mobile-toggle');
   const sidebar = document.getElementById('sidebar');
   if (toggle && sidebar) {
-    toggle.addEventListener('click', () => {
-      const open = sidebar.classList.toggle('is-open');
+    const closeButton = sidebar.querySelector('.sidebar-close');
+    function setSidebarOpen(open) {
+      if (!open && sidebar.contains(document.activeElement)) toggle.focus();
+      sidebar.classList.toggle('is-open', open);
       toggle.setAttribute('aria-expanded', String(open));
+      if (open) closeButton?.focus();
+    }
+    toggle.addEventListener('click', () => {
+      setSidebarOpen(!sidebar.classList.contains('is-open'));
     });
+    closeButton?.addEventListener('click', () => setSidebarOpen(false));
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && sidebar.classList.contains('is-open')) {
-        if (sidebar.contains(document.activeElement)) toggle.focus();
-        sidebar.classList.remove('is-open');
-        toggle.setAttribute('aria-expanded', 'false');
+        setSidebarOpen(false);
       }
     });
     document.addEventListener('click', (event) => {
       if (!sidebar.contains(event.target) && !toggle.contains(event.target)) {
-        sidebar.classList.remove('is-open');
-        toggle.setAttribute('aria-expanded', 'false');
+        if (sidebar.classList.contains('is-open')) setSidebarOpen(false);
       }
     });
   }
@@ -41,6 +45,27 @@
       if (!window.confirm(form.dataset.confirm)) event.preventDefault();
     });
   });
+
+  const importForm = document.querySelector('.import-upload-form');
+  if (importForm) {
+    const file = importForm.querySelector('input[type="file"]');
+    const fileControls = importForm.querySelector('.import-file-controls');
+    const fileName = importForm.querySelector('.import-file-name');
+    const kind = importForm.querySelector('[name="kind"]');
+    const sourceField = importForm.querySelector('[data-import-source]');
+    file.classList.add('sr-only');
+    fileControls.hidden = false;
+    function showFileName() {
+      fileName.textContent = file.files[0]?.name || 'Файл не выбран';
+    }
+    function showSourceField() {
+      sourceField.hidden = kind.value !== 'source';
+    }
+    file.addEventListener('change', showFileName);
+    kind.addEventListener('change', showSourceField);
+    showFileName();
+    showSourceField();
+  }
 
   const periodMode = document.getElementById('period-mode');
   function setPeriodMode() {

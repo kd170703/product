@@ -14,25 +14,33 @@
           sizes="64x64"
           href="{% static 'monitoring/favicon-64.png' %}?v=20261110a11y-a11y">
     <link rel="stylesheet"
-          href="{% static 'monitoring/app.css' %}?v=20261126-dashboard">
-    <script defer src="{% static 'monitoring/app.js' %}?v=20261126-dashboard"></script>
+          href="{% static 'monitoring/app.css' %}?v=20261208-workflows">
+    {% block page_styles %}{% endblock %}
+    <script defer src="{% static 'monitoring/app.js' %}?v=20261208-workflows"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Перейти к содержимому</a>
     <div class="app-shell">
       <aside class="sidebar" id="sidebar" aria-label="Главная навигация">
-        <a class="brand" href="{% url 'monitoring:dashboard' %}">
-          <span class="brand-symbol mascot-logo">
-            <img src="{% static 'monitoring/mascot-256.webp' %}"
-                 width="48"
-                 height="48"
-                 alt=""
-                 decoding="async">
-          </span>
-          <span>Финансовая
-            <br>
-          культура</span>
-        </a>
+        <div class="sidebar-header">
+          <a class="brand" href="{% url 'monitoring:dashboard' %}">
+            <span class="brand-symbol mascot-logo">
+              <img src="{% static 'monitoring/mascot-256.webp' %}"
+                   width="48"
+                   height="48"
+                   alt=""
+                   decoding="async">
+            </span>
+            <span>Финансовая
+              <br>
+            культура</span>
+          </a>
+          <button class="sidebar-close icon-button"
+                  type="button"
+                  aria-label="Закрыть меню">
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
         <div class="nav-label">Мониторинг</div>
         <nav class="main-nav" aria-label="Разделы мониторинга">
           <a href="{% url 'monitoring:dashboard' %}"

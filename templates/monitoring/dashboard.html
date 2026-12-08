@@ -7,12 +7,14 @@
     <header class="page-heading dashboard-heading">
       <h1>{{ page_title }}</h1>
       <div class="heading-actions">
-        {% if can_edit %}
+        {% if can_edit and stats.observations %}
           <a class="text-button dashboard-import"
              href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импорт данных</a>
         {% endif %}
-        <a class="button button-primary"
-           href="{% url 'monitoring:reports' %}{% if report_query %}?{{ report_query }}{% endif %}">{% icon 'report' %} Создать отчёт</a>
+        {% if stats.observations %}
+          <a class="button button-primary"
+             href="{% url 'monitoring:reports' %}{% if report_query %}?{{ report_query }}{% endif %}">{% icon 'report' %} Создать отчёт</a>
+        {% endif %}
       </div>
     </header>
 
@@ -28,28 +30,30 @@
         <a href="#observation-register" data-dashboard-view>{% icon 'database' %} Реестр</a>
         <a href="#charts" data-dashboard-view>{% icon 'trend' %} Диаграммы</a>
       </nav>
-      <dl class="dashboard-metrics" aria-label="Объём выборки">
-        <div class="dashboard-metric">
-          <dt>Показатели</dt>
-          <dd>
-            {{ stats.indicators|default:0 }}
-          </dd>
-        </div>
-        <div class="dashboard-metric">
-          <dt>Наблюдения</dt>
-          <dd>
-            {{ stats.observations|default:0 }}
-          </dd>
-        </div>
-        <div class="dashboard-metric">
-          <dt>
-            <a href="{% url 'monitoring:sources' %}">Источники {% icon 'arrow-right' %}</a>
-          </dt>
-          <dd>
-            {{ stats.sources|default:0 }}
-          </dd>
-        </div>
-      </dl>
+      {% if stats.observations %}
+        <dl class="dashboard-metrics" aria-label="Объём выборки">
+          <div class="dashboard-metric">
+            <dt>Показатели</dt>
+            <dd>
+              {{ stats.indicators|default:0 }}
+            </dd>
+          </div>
+          <div class="dashboard-metric">
+            <dt>Наблюдения</dt>
+            <dd>
+              {{ stats.observations|default:0 }}
+            </dd>
+          </div>
+          <div class="dashboard-metric">
+            <dt>
+              <a href="{% url 'monitoring:sources' %}">Источники {% icon 'arrow-right' %}</a>
+            </dt>
+            <dd>
+              {{ stats.sources|default:0 }}
+            </dd>
+          </div>
+        </dl>
+      {% endif %}
     </div>
 
     {% include 'monitoring/includes/dashboard_register.html' %}

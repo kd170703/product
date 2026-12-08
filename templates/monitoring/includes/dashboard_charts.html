@@ -89,9 +89,16 @@
       <p class="dashboard-chart-empty">В этой выборке нет числовых значений для диаграмм.</p>
     {% endif %}
   {% else %}
-    <div class="panel empty-state">
+    <div class="panel dashboard-empty">
+      <span class="dashboard-empty-icon" aria-hidden="true">{% icon 'trend' %}</span>
       <h3>В этой выборке нет наблюдений</h3>
-      <p>Измените фильтры, чтобы построить диаграммы.</p>
+      {% if dashboard_has_filters %}
+        <p>Измените фильтры, чтобы построить диаграммы.</p>
+        <a class="button button-secondary" href="{{ request.path }}#charts">Сбросить фильтры</a>
+      {% elif can_edit %}
+        <p>Диаграммы появятся после подтверждения импорта.</p>
+        <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импортировать Excel</a>
+      {% endif %}
     </div>
   {% endif %}
 </section>
