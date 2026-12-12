@@ -4,21 +4,25 @@
   const toggle = document.querySelector('.mobile-toggle');
   const sidebar = document.getElementById('sidebar');
   if (toggle && sidebar) {
-    toggle.addEventListener('click', () => {
-      const open = sidebar.classList.toggle('is-open');
+    const closeButton = sidebar.querySelector('.sidebar-close');
+    function setSidebarOpen(open) {
+      if (!open && sidebar.contains(document.activeElement)) toggle.focus();
+      sidebar.classList.toggle('is-open', open);
       toggle.setAttribute('aria-expanded', String(open));
+      if (open) closeButton?.focus();
+    }
+    toggle.addEventListener('click', () => {
+      setSidebarOpen(!sidebar.classList.contains('is-open'));
     });
+    closeButton?.addEventListener('click', () => setSidebarOpen(false));
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && sidebar.classList.contains('is-open')) {
-        if (sidebar.contains(document.activeElement)) toggle.focus();
-        sidebar.classList.remove('is-open');
-        toggle.setAttribute('aria-expanded', 'false');
+        setSidebarOpen(false);
       }
     });
     document.addEventListener('click', (event) => {
       if (!sidebar.contains(event.target) && !toggle.contains(event.target)) {
-        sidebar.classList.remove('is-open');
-        toggle.setAttribute('aria-expanded', 'false');
+        if (sidebar.classList.contains('is-open')) setSidebarOpen(false);
       }
     });
   }
@@ -41,6 +45,69 @@
       if (!window.confirm(form.dataset.confirm)) event.preventDefault();
     });
   });
+
+  if (document.querySelector('[data-import-pending]')) {
+    const refresh = window.setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const response = await fetch(location.href, { cache: 'no-store' });
+        if (!response.ok || response.redirected) {
+          window.clearInterval(refresh);
+          return;
+        }
+        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        if (!doc.querySelector('[data-import-pending]')) {
+          window.clearInterval(refresh);
+          location.reload();
+        }
+      } catch {
+        // The next poll and the manual refresh link remain available.
+      }
+    }, 5000);
+  }
+
+  const importForm = document.querySelector('.import-upload-form');
+  if (importForm) {
+    const file = importForm.querySelector('input[type="file"]');
+    const fileControls = importForm.querySelector('.import-file-controls');
+    const fileName = importForm.querySelector('.import-file-name');
+    const kind = importForm.querySelector('[name="kind"]');
+    const sourceField = importForm.querySelector('[data-import-source]');
+    file.classList.add('sr-only');
+    fileControls.hidden = false;
+    function showFileName() {
+      fileName.textContent = file.files[0]?.name || 'Файл не выбран';
+    }
+    function showSourceField() {
+      sourceField.hidden = kind.value !== 'source';
+    }
+    file.addEventListener('change', showFileName);
+    kind.addEventListener('change', showSourceField);
+    showFileName();
+    showSourceField();
+  }
+
+  const filterPanel = document.querySelector('.dashboard-filters');
+  const disclosure = filterPanel?.querySelector('.filter-disclosure');
+  if (disclosure) {
+    disclosure.hidden = false;
+    const narrow = window.matchMedia('(max-width: 600px)');
+    function expandFilters(expand) {
+      disclosure.setAttribute('aria-expanded', String(expand));
+      disclosure.querySelector('[data-filter-toggle]').textContent = expand ? 'Скрыть' : 'Открыть';
+    }
+    expandFilters(!narrow.matches);
+    narrow.addEventListener('change', () => expandFilters(!narrow.matches));
+    disclosure.addEventListener('click', () => {
+      expandFilters(disclosure.getAttribute('aria-expanded') !== 'true');
+    });
+    if ('ResizeObserver' in window) {
+      const dashboard = filterPanel.closest('.dashboard');
+      new ResizeObserver(() => {
+        dashboard.style.setProperty('--filter-height', filterPanel.offsetHeight + 'px');
+      }).observe(filterPanel);
+    }
+  }
 
   const periodMode = document.getElementById('period-mode');
   function setPeriodMode() {
@@ -829,6 +896,52 @@
     return card;
   }
 
+  const viewLinks = [...document.querySelectorAll('[data-dashboard-view]')];
+  const registerHash = '#observation-register';
+  const chartHash = '#charts';
+
+  function syncDashboardView() {
+    const activeHash = location.hash === chartHash ? chartHash : registerHash;
+    viewLinks.forEach((link) => {
+      const active = link.hash === activeHash;
+      document.getElementById(link.hash.slice(1)).hidden = !active;
+      if (active) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    });
+
+    const filters = document.querySelector('.dashboard-filters');
+    filters.action = location.pathname + activeHash;
+    document.querySelectorAll('.quality-options a').forEach((link) => {
+      link.hash = activeHash;
+    });
+    const reset = filters.querySelector('.filter-reset');
+    if (reset) reset.hash = activeHash;
+
+    if (activeHash === chartHash) {
+      document.querySelectorAll('#charts .chart-container').forEach((container) => {
+        const state = chartStates.get(container);
+        if (state) renderVisualization(state);
+      });
+    }
+  }
+
+  function openDashboardView(hash) {
+    if (location.hash !== hash) history.pushState(null, '', hash);
+    syncDashboardView();
+  }
+
+  if (viewLinks.length) {
+    viewLinks.forEach((link) => {
+      link.addEventListener('click', (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openDashboardView(link.hash);
+      });
+    });
+    window.addEventListener('hashchange', syncDashboardView);
+    syncDashboardView();
+  }
+
   const initial = document.getElementById('chart-data');
   if (initial) {
     try {
@@ -859,6 +972,9 @@
   const info = document.getElementById('chart-selection-summary');
   const output = document.getElementById('selected-charts');
   const clearSelection = document.getElementById('clear-selection');
+  const registerSelectionBar = document.getElementById('register-selection-bar');
+  const registerSelectionCount = document.getElementById('register-selection-count');
+  const clearRegisterSelection = document.getElementById('clear-register-selection');
   const buildSelection = document.getElementById('build-selection');
   const buildFiltered = document.getElementById('build-filtered');
   const buildRegisterSelection = document.getElementById('build-register-selection');
@@ -872,8 +988,8 @@
       master.indeterminate = checks.some((checkbox) => checkbox.checked) && !master.checked;
     }
     clearSelection.hidden = selected.size === 0;
-    buildRegisterSelection.hidden = selected.size === 0;
-    buildRegisterSelection.textContent = `Диаграммы по отмеченным (${selected.size})`;
+    registerSelectionBar.hidden = selected.size === 0;
+    registerSelectionCount.textContent = `Выбрано строк: ${selected.size}`;
     try {
       sessionStorage.setItem(storageKey, JSON.stringify([...selected]));
     } catch (error) {
@@ -901,6 +1017,11 @@
     syncSelection();
     buildFiltered.focus();
   });
+  clearRegisterSelection.addEventListener('click', () => {
+    selected.clear();
+    syncSelection();
+    (checks[0] || viewLinks[0]).focus();
+  });
   syncSelection();
 
   async function build(onlySelected) {
@@ -913,8 +1034,15 @@
     // A section route applies a filter even when it is absent from the URL query.
     if (builder.dataset.chartSection) parameters.set('section', builder.dataset.chartSection);
     parameters.set('chart_kind', document.getElementById('chart-kind').value);
-    if (onlySelected) parameters.set('ids', [...selected].join(','));
     endpoint.search = parameters.toString();
+    const request = { credentials: 'same-origin', headers: { Accept: 'application/json' } };
+    if (onlySelected) {
+      request.method = 'POST';
+      request.headers['Content-Type'] = 'application/json';
+      request.headers['X-Requested-With'] = 'XMLHttpRequest';
+      request.headers['X-CSRFToken'] = builder.querySelector('[name=csrfmiddlewaretoken]').value;
+      request.body = JSON.stringify({ ids: [...selected] });
+    }
     const buttons = [buildSelection, buildFiltered, buildRegisterSelection];
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const scrollOptions = { behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' };
@@ -926,11 +1054,11 @@
     });
     info.textContent = 'Строим диаграммы…';
     try {
-      const response = await fetch(endpoint, {
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) throw new Error('Не удалось получить данные диаграммы. Обновите страницу.');
+      const response = await fetch(endpoint, request);
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        throw new Error(error?.error || 'Не удалось получить данные диаграммы. Обновите страницу.');
+      }
       const data = await response.json();
       disposeCharts(output);
       output.replaceChildren();
@@ -955,7 +1083,7 @@
         firstNewChart.scrollIntoView(scrollOptions);
       });
       append();
-      if (builder.open && data.chart_count) {
+      if (builder.open && !builder.closest('#charts').hidden && data.chart_count) {
         output.focus({ preventScroll: true });
         output.scrollIntoView(scrollOptions);
       }
@@ -969,5 +1097,8 @@
   }
   buildSelection.addEventListener('click', () => build(true));
   buildFiltered.addEventListener('click', () => build(false));
-  buildRegisterSelection.addEventListener('click', () => build(true));
+  buildRegisterSelection.addEventListener('click', () => {
+    openDashboardView(chartHash);
+    build(true);
+  });
 })();

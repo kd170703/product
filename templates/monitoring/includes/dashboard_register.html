@@ -1,0 +1,69 @@
+<section class="dashboard-register"
+         id="observation-register"
+         aria-labelledby="register-title">
+  {% if stats.observations %}
+    <div class="register-selection-bar" id="register-selection-bar" hidden>
+      <p class="register-selection-count"
+         id="register-selection-count"
+         role="status"></p>
+      <div class="register-selection-actions">
+        <button class="text-button" id="clear-register-selection" type="button">Снять выделение</button>
+        <button class="button button-primary"
+                id="build-register-selection"
+                type="button">{% icon 'trend' %} Построить диаграммы</button>
+      </div>
+    </div>
+  {% endif %}
+  <div class="panel data-panel">
+    <div class="panel-heading">
+      <h2 id="register-title">Реестр наблюдений</h2>
+      <div class="register-actions">
+        {% if can_edit %}
+          <a class="button button-secondary button-small"
+             href="{% url 'monitoring:observation_create' %}">{% icon 'plus' %} Добавить значение</a>
+        {% endif %}
+      </div>
+    </div>
+    {% if rows %}
+      {% include 'monitoring/includes/data_table.html' %}
+      <div class="table-pagination">
+        <span>Показаны {{ page_obj.start_index }}–{{ page_obj.end_index }} из {{ page_obj.paginator.count }}</span>
+        {% if page_obj.has_other_pages %}
+          <nav aria-label="Страницы реестра">
+            {% if page_obj.has_previous %}
+              <a class="button button-secondary button-small"
+                 href="?{% if pagination_query %}{{ pagination_query }}&amp;{% endif %}page={{ page_obj.previous_page_number }}#observation-register">{% icon 'arrow-left' %} Назад</a>
+            {% endif %}
+            <span>Страница {{ page_obj.number }} из {{ page_obj.paginator.num_pages }}</span>
+            {% if page_obj.has_next %}
+              <a class="button button-secondary button-small"
+                 href="?{% if pagination_query %}{{ pagination_query }}&amp;{% endif %}page={{ page_obj.next_page_number }}#observation-register">Далее {% icon 'arrow-right' %}</a>
+            {% endif %}
+          </nav>
+        {% endif %}
+      </div>
+    {% else %}
+      <div class="dashboard-empty">
+        <span class="dashboard-empty-icon" aria-hidden="true">{% icon 'database' %}</span>
+        <h3>Данных пока нет</h3>
+        {% if dashboard_has_filters %}
+          <p>Попробуйте другой период, территорию или поисковый запрос.</p>
+          <a class="button button-secondary" href="{{ request.path }}">Сбросить фильтры</a>
+        {% elif can_edit %}
+          <p>Загрузите Excel, чтобы проверить значения и построить диаграммы.</p>
+          <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импортировать Excel</a>
+        {% else %}
+          <p>Наблюдения появятся после загрузки данных.</p>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+  {% if rows %}
+    <details class="dashboard-reading-note">
+      <summary>Обозначения в реестре</summary>
+      <p>
+        <b>0</b> — опубликованный ноль · <b>Нет данных</b> — значение отсутствует · <b>Неприменимо</b> — показатель не относится к срезу
+      </p>
+    </details>
+  {% endif %}
+</section>

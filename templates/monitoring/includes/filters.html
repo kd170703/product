@@ -7,14 +7,26 @@
   {% if filters.indicator %}
     <input type="hidden" name="indicator" value="{{ filters.indicator }}">
   {% endif %}
+  {% if selected_quality %}
+    <input type="hidden" name="quality" value="{{ filters.quality }}">
+    {% if not compact_filters %}<p>Статус наблюдений · {{ selected_quality }}</p>{% endif %}
+  {% endif %}
   {% if compact_filters %}
-    <div class="dashboard-filter-row">
+    <button class="filter-disclosure"
+            type="button"
+            aria-expanded="true"
+            aria-controls="dashboard-fields"
+            hidden>
+      {% icon 'filter' %} Фильтры · {{ period_caption }}
+      <span data-filter-toggle>Скрыть</span>
+    </button>
+    <div class="dashboard-filter-row" id="dashboard-fields">
       {% include "monitoring/includes/filter_search.html" %}
       {% include "monitoring/includes/filter_period_fields.html" %}
       <div class="dashboard-filter-options">
         <details class="dashboard-filter-details"
                  {% if filters.topic or filters.territory %}open{% endif %}>
-          <summary>Тема и территория</summary>
+          <summary>{{ filters.territory|default:'Тема и территория' }}</summary>
           <div class="dashboard-filter-scope">
             {% include "monitoring/includes/filter_scope_fields.html" %}
           </div>

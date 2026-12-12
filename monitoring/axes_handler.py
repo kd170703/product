@@ -1,4 +1,5 @@
 """Persist throttle counters without retaining submitted form data or fingerprinting."""
+
 from axes.handlers.database import AxesDatabaseHandler
 from django.http import QueryDict
 

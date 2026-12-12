@@ -21,7 +21,7 @@
   {% if tab == 'sources' %}
     <div class="source-grid">
       {% for source in sources %}
-        <section class="panel source-card">
+        <section class="panel source-card" id="source-{{ source.pk }}">
           <div class="source-card-heading">
             <h3>{{ source.name }}</h3>
             <span class="badge badge-{% if source.status == 'success' %}success{% elif source.last_error %}error{% elif source.enabled %}running{% else %}neutral{% endif %}">
@@ -310,7 +310,12 @@
                 </details>
               {% endif %}
               {% if issue.resolved %}
-                <div class="help-text">{{ issue.resolution }}</div>
+                <div class="help-text">
+                  {% if issue.resolved_by %}
+                    {{ issue.resolved_by.username }} · {{ issue.resolved_at|date:'d.m.Y H:i' }} ·
+                  {% endif %}
+                  {{ issue.resolution }}
+                </div>
               {% elif can_edit %}
                 <form class="inline-form"
                       method="post"

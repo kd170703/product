@@ -10,6 +10,7 @@ x-application: &application
   image: ${APP_IMAGE:-ghcr.io/kd170703/product:main}
   environment:
     DJANGO_DEBUG: '0'
+    DJANGO_MANIFEST_STATIC: '1'
     DJANGO_SECRET_KEY_FILE: /run/secrets/django_secret_key
     DJANGO_ALLOWED_HOSTS: ${APP_DOMAIN:?Задайте APP_DOMAIN в .env.prod},localhost,127.0.0.1
     DJANGO_CSRF_TRUSTED_ORIGINS: https://${APP_DOMAIN:?Задайте APP_DOMAIN в .env.prod}
@@ -49,6 +50,7 @@ x-application: &application
 
 services:
   db:
+    mem_limit: ${DB_MEMORY_LIMIT:-2g}
     image: postgres:17.6-alpine
     logging: *service-logging
     environment:
@@ -71,6 +73,7 @@ services:
       - no-new-privileges:true
 
   web:
+    mem_limit: ${WEB_MEMORY_LIMIT:-2g}
     <<: *application
     networks:
       - backend
@@ -92,7 +95,14 @@ services:
       start_period: 90s
 
   worker:
+    mem_limit: ${WORKER_MEMORY_LIMIT:-3g}
     <<: *application
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(time.time()-os.stat('/tmp/monitoring-worker.ok').st_mtime > 960)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
     command: ['python', 'manage.py', 'runworker', '--interval', '15']
     networks:
       - backend

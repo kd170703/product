@@ -1,227 +1,295 @@
 {% extends 'monitoring/base.html' %}
 
+{% load static %}
+
 {% block title %}Импорт № {{ batch.pk }}{% endblock %}
+{% block page_styles %}
+  <link rel="stylesheet" href="{% static 'monitoring/import-workflow.css' %}">
+{% endblock %}
 {% block content %}
-  <div class="page-heading">
-    <div>
-      <a class="back-link" href="{% url 'monitoring:imports' %}">{% icon 'arrow-left' %} История импортов</a>
-      <div class="eyebrow">
-        {% if batch.kind == 'gpt' %}
-          ПРЕДЛОЖЕНИЯ GPT
-        {% else %}
-          ПРОВЕРКА ФАЙЛА
-        {% endif %}
+  <div class="import-workspace">
+    <header class="import-heading import-heading-detail">
+      <div>
+        <a class="back-link" href="{% url 'monitoring:imports' %}">{% icon 'arrow-left' %} История импортов</a>
+        <h1>Импорт № {{ batch.pk }}</h1>
+        <p>
+          {% if batch.kind == 'gpt' %}Предложения GPT ·{% endif %}
+          {{ batch.created_at|date:'d.m.Y H:i' }} · {{ batch.created_by.username|default:'Фоновый процесс' }}
+          {% if batch.source %}· {{ batch.source.name }}{% endif %}
+        </p>
       </div>
-      <h1>Импорт № {{ batch.pk }}</h1>
-      <p class="page-description">
-        {{ batch.created_at|date:'d.m.Y H:i' }} · {{ batch.created_by.username|default:'Фоновый процесс' }}
-        {% if batch.source %}· {{ batch.source.name }}{% endif %}
-      </p>
-    </div>
-    <div class="heading-actions">
-      <span class="badge badge-{% if batch.status == 'confirmed' %}success{% elif batch.status == 'error' %}error{% else %}warning{% endif %}">{{ batch.get_status_display }}</span>
       {% if batch.file %}
         <a class="button button-secondary"
            href="{% url 'monitoring:download' 'batch' batch.pk 'original' %}">{% icon 'download' %} Исходный файл</a>
       {% endif %}
-    </div>
-  </div>
-  <div class="stat-grid">
-    <div class="stat-card">
-      <span class="stat-icon stat-blue">{% icon 'report' %}</span>
-      <div>
-        <span class="stat-label">Записи в файле</span><strong>{{ observations_count }}</strong><small>до подтверждения</small>
-      </div>
-    </div>
-    <div class="stat-card">
-      <span class="stat-icon stat-amber">!</span>
-      <div>
-        <span class="stat-label">Примечания</span><strong>{{ issues|length }}</strong><small>не выбираются автоматически</small>
-      </div>
-    </div>
-    <div class="stat-card">
-      <span class="stat-icon stat-violet">≠</span>
-      <div>
-        <span class="stat-label">Ошибки структуры</span><strong>{{ errors|length }}</strong><small>требуют исправления</small>
-      </div>
-    </div>
-    <div class="stat-card">
-      <span class="stat-icon stat-teal">{% icon 'check' %}</span>
-      <div>
-        <span class="stat-label">Новые версии</span><strong>{{ batch.result.versions_created|default:0 }}</strong><small>после подтверждения</small>
-      </div>
-    </div>
-  </div>
-  {% if batch.status == 'error' %}
-    <div class="notice notice-error">{{ batch.result.error }}</div>
-  {% endif %}
-  {% if batch.status == 'preview' %}
-    <div class="notice notice-info">
-      {% if batch.kind == 'gpt' %}
-        Это предложения GPT, а не подтверждённые данные. Проверьте соответствие показателей, единицы, период, территорию и цитату. Неоднозначные записи требуют исправления или согласования перед записью.
-      {% else %}
-        Данные пока не внесены в реестр наблюдений. Замечания к источникам сохранятся вместе с версиями. Различия исходных значений сохраняются в примечаниях.
-      {% endif %}
-    </div>
-  {% endif %}
-  {% if errors %}
-    <section class="panel panel-spaced-after">
-      <div class="panel-heading">
-        <h2>Ошибки, блокирующие импорт</h2>
-      </div>
-      <div class="content-pad">
-        <ul class="issue-list">
-          {% for error in errors|slice:':100' %}
-            <li>
-              <strong>Запись {{ error.row }}.</strong> {{ error.message }}
-            </li>
-          {% endfor %}
-        </ul>
-        {% if errors|length > 100 %}
-          <p class="help-text">
-            Показаны первые 100 ошибок. Исправьте файл и повторите предварительный просмотр.
-          </p>
-        {% endif %}
-      </div>
-    </section>
-  {% endif %}
-  {% if issues %}
-    <section class="panel panel-spaced-after">
-      <div class="panel-heading">
-        <div>
-          <h2>Замечания и расхождения</h2>
-          <p>
-            Полный список сохраняется в разделе «Источники и настройки {% icon 'arrow-right' %} Примечания»
-          </p>
-        </div>
-      </div>
-      <div class="content-pad">
-        <details>
-          <summary class="content-text">Показать первые 50 из {{ issues|length }} замечаний</summary>
-          <ul class="issue-list">
-            {% for issue in issues|slice:':50' %}
-              <li>
-                {% if issue.message %}
-                  <span class="code-inline">{{ issue.key|default:issue.code }}</span> {{ issue.message }}
-                  {% if issue.source %}<div class="cell-meta">{{ issue.source }}</div>{% endif %}
+    </header>
+
+    <div class="import-overview">
+      <section class="panel import-summary import-surface"
+               aria-labelledby="import-summary-title">
+        <h2 id="import-summary-title">Сводка проверки</h2>
+        <dl class="import-metrics">
+          <div class="import-metric">
+            <dt>Записи</dt>
+            <dd>
+              {{ observations_count }}
+            </dd>
+          </div>
+          <div class="import-metric">
+            <dt>Замечания</dt>
+            <dd>
+              {% if issues %}
+                <a href="#import-issues">{{ issue_total }}<span class="sr-only">— к замечаниям</span></a>
+              {% else %}
+                {{ issue_total }}
+              {% endif %}
+            </dd>
+          </div>
+          {% if batch.status == 'confirmed' %}
+            <div class="import-metric">
+              <dt>Новые версии</dt>
+              <dd>
+                {{ batch.result.versions_created|default:0 }}
+              </dd>
+            </div>
+            <div class="import-metric">
+              <dt>Без изменений</dt>
+              <dd>
+                {{ batch.result.unchanged|default:0 }}
+              </dd>
+            </div>
+          {% else %}
+            <div class="import-metric">
+              <dt>Ошибки структуры</dt>
+              <dd>
+                {% if errors %}
+                  <a class="import-error-count" href="#import-errors">{{ errors|length }}<span class="sr-only">— к ошибкам</span></a>
                 {% else %}
-                  {{ issue }}
+                  0
                 {% endif %}
+              </dd>
+            </div>
+          {% endif %}
+        </dl>
+      </section>
+
+      <section class="import-decision" aria-labelledby="import-decision-title">
+        <div class="import-decision-heading">
+          <h2 id="import-decision-title">Внесение в реестр</h2>
+          <span class="badge badge-{% if batch.status == 'confirmed' %}success{% elif batch.status == 'error' %}error{% else %}warning{% endif %}">{{ batch.get_status_display }}</span>
+        </div>
+        {% if batch.status == 'parsing' or batch.status == 'applying' %}
+          <p role="status" data-import-pending>
+            {% if batch.status == 'parsing' %}
+              Готовим данные для проверки. Запись в реестр начнётся только после подтверждения.
+            {% else %}
+              Записываем проверенные данные в реестр.
+            {% endif %}
+          </p>
+          <a class="button button-secondary" href="{{ request.path }}">Обновить статус</a>
+        {% elif batch.status == 'preview' %}
+          <p>
+            {% if errors %}
+              Исправьте ошибки в файле и загрузите его повторно.
+            {% elif not observations_count %}
+              Проверьте формат файла. Для импорта нужна хотя бы одна распознанная запись.
+            {% elif not can_edit %}
+              Подтверждение импорта доступно редактору.
+            {% else %}
+              <a href="#import-preview">Проверьте записи</a>. После подтверждения они появятся в реестре наблюдений.
+            {% endif %}
+          </p>
+          {% if can_edit %}
+            <div class="import-review-actions">
+              <form method="post"
+                    data-confirm="Подтвердить импорт {{ observations_count }} записей? Исходные версии сохранятся.">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="confirm">
+                <button class="button button-primary"
+                        type="submit"
+                        {% if errors or not observations_count %}disabled{% endif %}>
+                  Подтвердить импорт
+                </button>
+              </form>
+              <a class="text-button" href="{% url 'monitoring:imports' %}">Загрузить исправленный файл</a>
+            </div>
+          {% endif %}
+        {% elif batch.status == 'confirmed' %}
+          <p>Результаты доступны в реестре наблюдений.</p>
+          <div class="import-review-actions">
+            <a class="button button-primary" href="{% url 'monitoring:dashboard' %}">Открыть мониторинг {% icon 'arrow-right' %}</a>
+            <a class="text-button" href="{% url 'monitoring:sources' %}?tab=issues">Примечания</a>
+          </div>
+        {% elif batch.status == 'error' %}
+          <p class="import-error-message">
+            {{ batch.result.error|default:'Проверьте исходный файл и его формат.' }}
+          </p>
+          {% if can_edit %}
+            <a class="button button-secondary" href="{% url 'monitoring:imports' %}">Загрузить исправленный файл</a>
+          {% endif %}
+        {% endif %}
+      </section>
+    </div>
+
+    {% if batch.status == 'preview' and batch.kind == 'gpt' %}
+      <p class="notice notice-info">
+        Проверьте предложения GPT по исходному документу. Сверьте показатели, единицы, периоды, территории и цитаты. Уточните неоднозначные записи перед подтверждением.
+      </p>
+    {% endif %}
+
+    {% if errors %}
+      <section class="panel import-surface import-findings import-findings-error"
+               id="import-errors"
+               aria-labelledby="import-errors-title">
+        <div class="import-card-heading">
+          <h2 id="import-errors-title">Ошибки, блокирующие импорт</h2>
+        </div>
+        <div class="import-findings-content">
+          <ul class="issue-list">
+            {% for error in errors|slice:':100' %}
+              <li>
+                <strong>Запись {{ error.row }}.</strong> {{ error.message }}
               </li>
             {% endfor %}
           </ul>
-        </details>
-      </div>
-    </section>
-  {% endif %}
-  <section class="panel">
-    <div class="panel-heading">
-      <div>
-        <h2>Предварительный просмотр записей</h2>
-        <p>
-          {% if rows_limited %}
-            Первые {{ preview_rows|length }} из {{ observations_count }} записей
-          {% else %}
-            {{ observations_count }} записей
+          {% if errors|length > 100 %}<p class="help-text">Показаны первые 100 ошибок.</p>{% endif %}
+        </div>
+      </section>
+    {% endif %}
+
+    {% if issues %}
+      <section class="panel import-surface import-findings"
+               id="import-issues"
+               aria-labelledby="import-issues-title">
+        <div class="import-card-heading">
+          <h2 id="import-issues-title">Замечания и расхождения</h2>
+        </div>
+        <div class="import-findings-content">
+          <details>
+            <summary>Показать замечания</summary>
+            <ul class="issue-list">
+              {% for issue in issues|slice:':50' %}
+                <li>
+                  {% if issue.message %}
+                    <span class="code-inline">{{ issue.key|default:issue.code }}</span> {{ issue.message }}
+                    {% if issue.source %}<div class="cell-meta">{{ issue.source }}</div>{% endif %}
+                  {% else %}
+                    {{ issue }}
+                  {% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+            {% if issue_total > 50 %}
+              <p class="help-text">
+                Показаны первые 50 из {{ issue_total }} замечаний. Полный список доступен в JSON.
+              </p>
+            {% endif %}
+          </details>
+          {% if batch.status == 'confirmed' %}
+            <a href="{% url 'monitoring:sources' %}?tab=issues">Примечания к источникам {% icon 'arrow-right' %}</a>
           {% endif %}
-        </p>
+        </div>
+      </section>
+    {% endif %}
+
+    <section class="panel import-surface"
+             id="import-preview"
+             aria-labelledby="import-preview-title">
+      <div class="import-card-heading import-preview-heading">
+        <div>
+          <h2 id="import-preview-title">Предварительный просмотр записей</h2>
+          {% if preview_rows %}
+            <p>
+              Записи {{ preview_page.start_index }}–{{ preview_page.end_index }} из {{ observations_count }}
+            </p>
+          {% endif %}
+        </div>
+        <a class="button button-secondary"
+           href="{% url 'monitoring:download' 'batch' batch.pk 'preview' %}">{% icon 'download' %} Скачать JSON</a>
       </div>
-    </div>
-    <div class="table-scroll">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>№</th>
-            <th>Показатель / вопрос</th>
-            <th>Значение и единица</th>
-            <th>Период / территория</th>
-            <th>Источник</th>
-            <th>Замечания</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in preview_rows %}
-            <tr>
-              <td>{{ row.number }}</td>
-              <td class="indicator-cell">
-                <strong>{{ row.indicator_name }}</strong>
-                {% if row.answer %}<div class="cell-meta">{{ row.answer }}</div>{% endif %}
-                {% if row.group %}<div class="cell-meta">{{ row.group }}</div>{% endif %}
-                <div class="cell-meta">{{ row.indicator_code|default:row.indicator_key }}</div>
-              </td>
-              <td class="number-cell">
-                {% if row.data_state == 'na' %}
-                  Неприменимо
-                {% elif row.value == None %}
-                  Нет данных
-                {% else %}
-                  <strong>{{ row.value }}</strong>
-                {% endif %}
-                <small>{{ row.unit|default:'Не уточнена' }}</small>
-              </td>
-              <td>
-                {{ row.period_label }}
-                <div class="cell-meta">{{ row.territory }}</div>
-              </td>
-              <td class="source-cell">
-                <small>{{ row.source_display|truncatechars:250 }}</small>
-              </td>
-              <td>
-                {% for issue in row.issues|slice:':3' %}
-                  <div class="cell-meta">{{ issue }}</div>
-                  {% empty %}<span class="muted">—</span>
-                {% endfor %}
-              </td>
-            </tr>
-          {% empty %}
-            <tr>
-              <td colspan="6">
-                <div class="empty-state">
-                  <h3>Записи не распознаны</h3>
-                  <p>Проверьте вид файла и соответствие полей загрузчика.</p>
-                </div>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </section>
-  {% if batch.status == 'preview' and can_edit %}
-    <div class="review-actions">
-      <form method="post"
-            data-confirm="Подтвердить импорт {{ observations_count }} записей? Исходные версии сохранятся.">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="confirm">
-        <button class="button button-primary"
-                type="submit"
-                {% if errors or not observations_count %}disabled{% endif %}>
-          Подтвердить импорт
-        </button>
-      </form>
-      <a class="button button-secondary" href="{% url 'monitoring:imports' %}">Загрузить исправленный файл</a>
-    </div>
-  {% endif %}
-  {% if batch.status == 'confirmed' %}
-    <div class="review-actions">
-      <a class="button button-primary" href="{% url 'monitoring:dashboard' %}">Открыть мониторинг {% icon 'arrow-right' %}</a><a class="button button-secondary"
-   href="{% url 'monitoring:sources' %}?tab=issues">Примечания</a>
-    </div>
-  {% endif %}
-  {% if preview_page.paginator.num_pages > 1 %}
-    <nav class="pagination" aria-label="Страницы предварительного просмотра">
-      {% if preview_page.has_previous %}
-        <a class="button button-secondary button-small"
-           href="?page={{ preview_page.previous_page_number }}">{% icon 'arrow-left' %} Назад</a>
+      {% if preview_rows %}
+        <div class="table-scroll">
+          <table class="data-table import-table"
+                 role="table"
+                 aria-labelledby="import-preview-title">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">№</th>
+                <th scope="col" role="columnheader">Показатель / вопрос</th>
+                <th scope="col" role="columnheader">Значение и единица</th>
+                <th scope="col" role="columnheader">Период / территория</th>
+                <th scope="col" role="columnheader">Источник</th>
+                <th scope="col" role="columnheader">Замечания</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              {% for row in preview_rows %}
+                <tr role="row">
+                  <td role="cell" data-label="Запись">
+                    <span class="import-cell-value">{{ row.number }}</span>
+                  </td>
+                  <td role="cell" class="indicator-cell import-cell-title">
+                    <strong>{{ row.indicator_name }}</strong>
+                    {% if row.answer %}<div class="cell-meta">{{ row.answer }}</div>{% endif %}
+                    {% if row.group %}<div class="cell-meta">{{ row.group }}</div>{% endif %}
+                    <div class="cell-meta">{% firstof row.indicator_code row.indicator_key %}</div>
+                  </td>
+                  <td role="cell" data-label="Значение">
+                    <div class="number-cell import-cell-value">
+                      {% if row.data_state == 'na' %}
+                        Неприменимо
+                      {% elif row.value == None %}
+                        Нет данных
+                      {% else %}
+                        <strong>{{ row.value }}</strong>
+                      {% endif %}
+                      <small>{{ row.unit|default:'Не уточнена' }}</small>
+                    </div>
+                  </td>
+                  <td role="cell" data-label="Период / территория">
+                    <div class="import-cell-value">
+                      {{ row.period_label }}
+                      <div class="cell-meta">{{ row.territory }}</div>
+                    </div>
+                  </td>
+                  <td role="cell" data-label="Источник">
+                    <small class="import-cell-value">{{ row.source_display|default:'Не указан'|truncatechars:250 }}</small>
+                  </td>
+                  <td role="cell" data-label="Замечания">
+                    <div class="import-cell-value">
+                      {% for issue in row.issue_display|slice:':3' %}
+                        <div class="cell-meta">{{ issue }}</div>
+                        {% empty %}<span class="muted">—</span>
+                      {% endfor %}
+                    </div>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if preview_page.has_other_pages %}
+          <nav class="import-pagination"
+               aria-label="Страницы предварительного просмотра">
+            <span>Страница {{ preview_page.number }} из {{ preview_page.paginator.num_pages }}</span>
+            <div>
+              {% if preview_page.has_previous %}
+                <a class="button button-secondary button-small"
+                   href="?page={{ preview_page.previous_page_number }}#import-preview">{% icon 'arrow-left' %} Назад</a>
+              {% endif %}
+              {% if preview_page.has_next %}
+                <a class="button button-secondary button-small"
+                   href="?page={{ preview_page.next_page_number }}#import-preview">Далее {% icon 'arrow-right' %}</a>
+              {% endif %}
+            </div>
+          </nav>
+        {% endif %}
+      {% else %}
+        <div class="empty-state import-empty">
+          <h3>Записи не распознаны</h3>
+          <p>Проверьте вид файла и соответствие полей загрузчика.</p>
+        </div>
       {% endif %}
-      <span>Страница {{ preview_page.number }} из {{ preview_page.paginator.num_pages }} · {{ observations_count }} наблюдений</span>
-      {% if preview_page.has_next %}
-        <a class="button button-secondary button-small"
-           href="?page={{ preview_page.next_page_number }}">Далее {% icon 'arrow-right' %}</a>
-      {% endif %}
-    </nav>
-  {% endif %}
-  <p class="help-text">
-    Полные записи и все {{ issue_total }} замечаний: <a href="{% url 'monitoring:download' 'batch' batch.pk 'preview' %}">скачать предварительный просмотр JSON</a>. На странице показано до 100 замечаний.
-  </p>
+    </section>
+  </div>
 {% endblock %}

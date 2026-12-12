@@ -1,89 +1,166 @@
 {% extends 'monitoring/base.html' %}
 
+{% load static %}
+
 {% block title %}Квартальные отчёты{% endblock %}
+{% block page_styles %}
+  <link rel="stylesheet" href="{% static 'monitoring/report-workflow.css' %}">
+{% endblock %}
 {% block content %}
-  <div class="page-heading">
-    <div>
-      <div class="eyebrow">ВЫПУСК И АРХИВ</div>
-      <h1>Квартальные отчёты</h1>
-      <p class="page-description">
-        Выберите срез, выпустите Word и Excel и сохраните неизменяемую версию отчёта.
-      </p>
-    </div>
-  </div>
-  {% include 'monitoring/includes/filters.html' %}
-  <section class="panel">
-    <div class="panel-heading">
+  <div class="report-workflow">
+    <header class="report-heading">
       <div>
-        <h2>Новый отчёт</h2>
-        <p>Тот же набор данных, что и в мониторинге при одинаковых фильтрах</p>
+        <h1>Квартальные отчёты</h1>
+        <p>Данные и версия методики фиксируются при выпуске отчёта.</p>
       </div>
-      <span class="count-tag">{{ rows_count }} наблюдений</span>
-    </div>
-    <div class="content-pad">
-      <p class="content-text">
-        Отчёт включает редактируемые таблицы, диаграммы, ссылки на источники, замечания и версии данных. После выпуска обновление базы не изменит сохранённый документ.
-      </p>
-      {% if can_edit %}
-        <form method="post">
-          {% csrf_token %}
-          {% for key, value in filters.items %}
-            <input type="hidden" name="{{ key }}" value="{{ value }}">
-          {% endfor %}
-          <button class="button button-primary"
-                  type="submit"
-                  {% if not rows_count %}disabled{% endif %}>
-            <span aria-hidden="true">{% icon 'report' %}</span> Выпустить Word и Excel
-          </button>
-        </form>
-      {% else %}
-        <p class="help-text">
-          Для выпуска новой версии нужна роль редактора. Сохранённые отчёты доступны для скачивания.
-        </p>
+      {% if reports %}
+        <a class="text-button report-archive-link" href="#report-archive">{% icon 'history' %} К архиву</a>
       {% endif %}
-      <div class="consistency-note">
-        Квартальный фильтр выбирает данные за указанный квартал; годовые и полугодовые значения сохраняют свой период. Диапазон дат включает наблюдения, полностью попадающие в него.
-      </div>
-    </div>
-  </section>
-  <div class="section-heading section-spaced">
-    <div>
-      <h2>Архив выпущенных версий</h2>
-      <p>Документы зафиксированы вместе с данными и методикой</p>
-    </div>
-  </div>
-  <div class="report-list">
-    {% for report in reports %}
-      <article class="panel report-item">
+    </header>
+
+    <section class="report-preparation" aria-labelledby="report-preparation-title">
+      <header class="report-preparation-heading">
+        <span class="report-icon">{% icon 'report' %}</span>
         <div>
-          <div class="mini-label">ВЕРСИЯ № {{ report.pk }} · {{ report.created_at|date:'d.m.Y H:i' }}</div>
-          <h3 class="report-item-title">{{ report.title }}</h3>
-          <p>
-            {{ report.period_label|default:'Все доступные периоды' }} · {{ report.territory|default:'Все территории' }} · {{ report.created_by.username|default:'Система' }}
-          </p>
+          <h2 id="report-preparation-title">Новый отчёт</h2>
+          <p>Примените фильтры, чтобы обновить выборку для отчёта.</p>
         </div>
-        <div class="report-downloads">
-          {% if report.docx_file %}
-            <a class="button button-secondary button-small"
-               href="{% url 'monitoring:download' 'report' report.pk 'docx' %}">{% icon 'download' %} Word</a>
-          {% endif %}
-          {% if report.xlsx_file %}
-            <a class="button button-secondary button-small"
-               href="{% url 'monitoring:download' 'report' report.pk 'xlsx' %}">{% icon 'download' %} Excel</a>
+      </header>
+
+      <div class="report-preparation-grid">
+        <div class="report-filters">
+          {% include 'monitoring/includes/filters.html' %}
+          {% if filters.period_mode == 'date' %}
+            <p class="report-period-note">
+              В диапазон входят наблюдения, чей период целиком лежит внутри выбранных дат.
+            </p>
           {% endif %}
         </div>
-      </article>{% empty %}
-      <section class="panel">
-        <div class="empty-state">
-          <span class="empty-icon" aria-hidden="true">{% icon 'report' %}</span>
-          <h3>Выпущенных отчётов пока нет</h3>
-          <p>
-            Выберите период, территорию и темы
-            <br>
-            и сохраните первую версию.
-          </p>
+
+        <div class="report-selection">
+          <dl class="report-selection-count">
+            <dt>Наблюдений в выборке</dt>
+            <dd>
+              {{ rows_count }}
+            </dd>
+          </dl>
+          {% if previous %}
+            <a href="?{{ comparison_query }}#changes">Сравнить с версией № {{ previous.pk }}</a>
+          {% endif %}
+          {% if can_edit %}
+            <form method="post">
+              {% csrf_token %}
+              {% for key, value in filters.items %}
+                <input type="hidden" name="{{ key }}" value="{{ value }}">
+              {% endfor %}
+              <button class="button button-primary report-publish"
+                      type="submit"
+                      {% if not rows_count %}disabled{% endif %}>
+                {% icon 'report' %} Выпустить Word и Excel
+              </button>
+            </form>
+            {% if not rows_count %}<p>Измените фильтры, чтобы выбрать данные для отчёта.</p>{% endif %}
+          {% else %}
+            <p>Для выпуска нужна роль редактора. Готовые отчёты можно скачать из архива.</p>
+          {% endif %}
         </div>
+      </div>
+    </section>
+
+    {% if previous and compare %}
+      <section id="changes" class="report-changes" aria-labelledby="change-title">
+        <h2 id="change-title">Изменения с версии № {{ previous.pk }}</h2>
+        {% if changes == None %}
+          <p>В этой версии нет идентификаторов для точного сравнения.</p>
+        {% elif changes %}
+          <p>Изменённых наблюдений при тех же фильтрах — {{ changes.paginator.count }}.</p>
+          <ul>
+            {% for change in changes %}
+              <li>
+                {% if change.pk %}
+                  <a href="{% url 'monitoring:observation_detail' change.pk %}">{{ change.name }}</a>
+                {% else %}
+                  <strong>{{ change.name }}</strong>
+                {% endif %}
+                <div>{{ change.period }} · {{ change.detail }}</div>
+                <div>{{ change.reason }} · {{ change.before }} → {{ change.after }}</div>
+              </li>
+            {% endfor %}
+          </ul>
+          {% if changes.has_previous %}
+            <a href="?{{ comparison_query }}&amp;change_page={{ changes.previous_page_number }}#changes">Назад</a>
+          {% endif %}
+          {% if changes.has_next %}
+            <a href="?{{ comparison_query }}&amp;change_page={{ changes.next_page_number }}#changes">Далее</a>
+          {% endif %}
+        {% else %}
+          <p>Состав выборки, версии данных, методики и ручные правки не изменились.</p>
+        {% endif %}
       </section>
-    {% endfor %}
+    {% endif %}
+
+    <section class="report-archive"
+             id="report-archive"
+             aria-labelledby="report-archive-title">
+      <h2 id="report-archive-title">Архив выпущенных версий</h2>
+      <div class="report-records">
+        {% for report in reports %}
+          <article class="report-record" aria-labelledby="report-title-{{ report.pk }}">
+            <header class="report-record-heading">
+              <span class="report-icon">{% icon 'report' %}</span>
+              <div>
+                <div class="report-record-version">
+                  <span>Версия № {{ report.pk }}</span>
+                  <time datetime="{{ report.created_at|date:'c' }}">{{ report.created_at|date:'d.m.Y H:i' }}</time>
+                </div>
+                <h3 id="report-title-{{ report.pk }}">{{ report.title }}</h3>
+              </div>
+            </header>
+            <dl class="report-record-details">
+              <div>
+                <dt>Период</dt>
+                <dd>
+                  {{ report.period_label|default:'Все доступные периоды' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Территория</dt>
+                <dd>
+                  {{ report.territory|default:'Все территории' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Автор</dt>
+                <dd>
+                  {{ report.created_by.username|default:'Система' }}
+                </dd>
+              </div>
+            </dl>
+            {% if report.docx_file or report.xlsx_file %}
+              <div class="report-record-downloads">
+                {% if report.docx_file %}
+                  <a class="button button-secondary"
+                     href="{% url 'monitoring:download' 'report' report.pk 'docx' %}"
+                     aria-label="Word, версия № {{ report.pk }}">{% icon 'download' %} Word</a>
+                {% endif %}
+                {% if report.xlsx_file %}
+                  <a class="button button-secondary"
+                     href="{% url 'monitoring:download' 'report' report.pk 'xlsx' %}"
+                     aria-label="Excel, версия № {{ report.pk }}">{% icon 'download' %} Excel</a>
+                {% endif %}
+              </div>
+            {% endif %}
+          </article>
+        {% empty %}
+          <div class="report-empty">
+            <span class="report-icon">{% icon 'folder' %}</span>
+            <div>
+              <h3>Выпущенных отчётов пока нет</h3>
+              {% if can_edit %}<p>Выберите данные и выпустите первую версию.</p>{% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
   </div>
 {% endblock %}

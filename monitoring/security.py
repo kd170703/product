@@ -1,4 +1,5 @@
 """Password throttling and session-wide enforcement of an enrolled second factor."""
+
 from ipaddress import ip_address
 
 from django.conf import settings

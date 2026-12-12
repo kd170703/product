@@ -9,9 +9,8 @@
     <link rel="icon"
           type="image/png"
           sizes="64x64"
-          href="{% static 'monitoring/favicon-64.png' %}?v=20261110a11y-a11y">
-    <link rel="stylesheet"
-          href="{% static 'monitoring/app.css' %}?v=20261110a11y-a11y">
+          href="{% static 'monitoring/favicon-64.png' %}">
+    <link rel="stylesheet" href="{% static 'monitoring/app.css' %}">
   </head>
   <body class="login-body">
     <main class="login-layout">
@@ -89,7 +88,7 @@
               Если вы подключили двухфакторную защиту, введите код из приложения или выберите резервный код. При первом входе оставьте поле пустым.
             </p>
             <button class="button button-primary login-submit" type="submit">
-              Войти в рабочее пространство <span aria-hidden="true">{% icon 'arrow-right' %}</span>
+              Войти <span aria-hidden="true">{% icon 'arrow-right' %}</span>
             </button>
           </form>
           <p class="login-help">Нет доступа? Обратитесь к администратору Центра.</p>
