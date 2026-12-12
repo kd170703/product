@@ -439,3 +439,19 @@
     background: none;
   }
 }
+
+.pending-publications {
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
+  font-size: var(--fs-sm);
+}
+
+.pending-publications summary {
+  color: var(--blue-hover);
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.pending-publications li {
+  margin-block: var(--space-2);
+}

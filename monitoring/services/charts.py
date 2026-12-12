@@ -36,14 +36,11 @@ def _period_identity(row):
     )
 
 
-def build_chart_specs(rows, chart_type="auto"):
-    if chart_type not in ["auto", "line", "bar"]:
-        chart_type = "auto"
+def chart_groups(rows):
     grouped = OrderedDict()
-    for raw in rows:
-        if _number(raw) is None:
+    for row in rows:
+        if _number(row) is None:
             continue
-        row = dict(raw)
         key = (
             row.get("indicator_code") or row.get("indicator_name"),
             row.get("unit"),
@@ -54,8 +51,31 @@ def build_chart_specs(rows, chart_type="auto"):
             _family(row),
         )
         grouped.setdefault(key, []).append(row)
+    return grouped.values()
+
+
+def chart_order(records):
+    # Match the full renderer's order before allocating any chart datasets.
+    periods = {_period_identity(r) for r in records}
+    unique = {(_period_identity(r), str(r.get("answer") or "")) for r in records}
+    dynamic = len(periods) > 1 and len(unique) == len(records)
+    row = records[0]
+    return (
+        not dynamic,
+        str(row.get("section")),
+        clean_public_text(row.get("indicator_name") or row.get("indicator_code") or "Показатель"),
+    )
+
+
+def build_chart_specs(rows, chart_type="auto"):
+    return render_chart_groups(chart_groups(rows), chart_type)
+
+
+def render_chart_groups(groups, chart_type="auto"):
+    if chart_type not in ["auto", "line", "bar"]:
+        chart_type = "auto"
     specs = []
-    for key, records in grouped.items():
+    for records in groups:
         records = sorted(
             records,
             key=lambda r: (period_sort_key(r), str(r.get("answer") or ""), str(r.get("id") or "")),

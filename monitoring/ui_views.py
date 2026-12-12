@@ -13,7 +13,7 @@ from .services.workers import next_due
 from .services.calculations import recompute_formulas
 from .observation_actions import process_action
 from django.http import JsonResponse, UnreadablePostError
-from .services.periods import normalize_period_filters, classify_period, period_label_for_filters
+from .services.periods import normalize_period_filters, period_label_for_filters
 from .services.presentation import clean_public_data, clean_public_text
 from .services.charts import build_chart_specs
 from django.shortcuts import get_object_or_404, redirect, render
@@ -44,6 +44,7 @@ from .forms import (
 from .services.observations import require_editor, upsert_observation
 from .services.selectors import (
     filtered_observations,
+    chart_rows,
     dashboard_payload,
     observation_queryset,
     QUALITY,
@@ -104,15 +105,12 @@ def _filters(data):
 
 def _filter_context(filters):
     years = set(range(2024, timezone.localdate().year + 2))
-    for period in (
-        Observation.objects.filter(indicator__is_active=True)
+    years.update(
+        Observation.objects.filter(indicator__is_active=True, report_year__isnull=False)
         .order_by()
-        .values("period_label", "period_start", "period_end", "period_kind")
+        .values_list("report_year", flat=True)
         .distinct()
-    ):
-        year = classify_period(period).get("year")
-        if year:
-            years.add(year)
+    )
     return {
         "period_caption": period_label_for_filters(filters),
         "selected_quality": QUALITY.get(filters.get("quality")),
@@ -144,10 +142,14 @@ def dashboard(request, section=None):
     filters = _filters(request.GET)
     if section:
         filters["section"] = section
-    payload = dashboard_payload(filters, section, page_number=request.GET.get("page"))
+    payload = dashboard_payload(
+        filters,
+        section,
+        page_number=request.GET.get("page"),
+        chart_number=request.GET.get("chart_page"),
+    )
     rows = payload["rows"]
     page = payload["page_obj"]
-    chart_page = Paginator(payload["charts"], 4).get_page(request.GET.get("chart_page"))
     table_query = request.GET.copy()
     table_query.pop("page", None)
     chart_query = request.GET.copy()
@@ -165,9 +167,7 @@ def dashboard(request, section=None):
         "rows": page.object_list,
         "page_obj": page,
         "pagination_query": table_query.urlencode(),
-        "chart_page": chart_page,
         "chart_pagination_query": chart_query.urlencode(),
-        "charts": [{k: v for k, v in chart.items() if k != "rows"} for chart in chart_page],
         "report_query": urlencode({k: v for k, v in filters.items() if not k.startswith("_")}),
     }
     if section == "fintest":
@@ -607,14 +607,31 @@ def reports(request):
                 return redirect("monitoring:reports")
             except (ValidationError, ValueError) as exc:
                 messages.error(request, _error_text(exc))
+    selection = observation_queryset(filters)
+    compare = request.method == "GET" and request.GET.get("compare") == "1"
+    previous = (
+        ReportSnapshot.objects.filter(filters=filters)
+        .order_by("-created_at", "-pk")
+        .only("pk", "snapshot" if compare else "created_at")
+        .first()
+    )
+    changes = None
+    if compare and previous:
+        from .services.report_changes import changes_since
+
+        changes = changes_since(previous, selection, request.GET.get("change_page"))
     return render(
         request,
         "monitoring/reports.html",
         {
             "active": "reports",
             **_filter_context(filters),
-            "rows_count": observation_queryset(filters).count(),
-            "reports": ReportSnapshot.objects.select_related("created_by")[:60],
+            "rows_count": selection.count(),
+            "previous": previous,
+            "compare": compare,
+            "comparison_query": urlencode({**filters, "compare": "1"}),
+            "changes": changes,
+            "reports": ReportSnapshot.objects.select_related("created_by").defer("snapshot")[:60],
         },
     )
 
@@ -732,12 +749,13 @@ def chart_data(request):
             return JsonResponse({"error": str(exc)}, status=400)
 
     filters = _filters(request.GET)
-    rows = filtered_observations(filters, observation_ids=selected)
+    rows = list(chart_rows(observation_queryset(filters, observation_ids=selected)))
     specs = build_chart_specs(rows, request.GET.get("chart_kind", "auto"))
     return JsonResponse(
         {
             "charts": [
-                {key: value for key, value in spec.items() if key != "rows"} for spec in specs
+                clean_public_data({key: value for key, value in spec.items() if key != "rows"})
+                for spec in specs
             ],
             "observations_count": len(rows),
             "chart_count": len(specs),

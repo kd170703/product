@@ -15,7 +15,7 @@ from django.utils import timezone
 from monitoring.models import Source, LoadRun, Publication
 from .adapters import discover, fetch_url, parse_file, AdapterError
 from .importer import register_definitions, validate_preview, indicator_map, process_next_import
-from .observations import upsert_observation, parse_date
+from .observations import write_observations, parse_date
 from .calculations import recompute_formulas
 
 
@@ -154,6 +154,7 @@ def apply_payload(payload, publication):
     by_issue = {i.get("key"): i for i in payload.get("issues", []) if isinstance(i, dict)}
     known = indicator_map(payload, active=True)
     count = unchanged = 0
+    records = []
     for raw in payload["observations"]:
         r = dict(raw)
         r["indicator_code"] = r.get("indicator_code") or r.get("indicator_key")
@@ -168,11 +169,8 @@ def apply_payload(payload, publication):
             r["question_version_id"] = qvs[r["question_key"]].pk
         if r.get("study_key") in waves:
             r["wave_id"] = waves[r["study_key"]].pk
-        _, changed = upsert_observation(
-            r, publication=publication, method="auto", indicator=known[r["indicator_code"]]
-        )
-        count += int(changed)
-        unchanged += int(not changed)
+        records.append(r)
+    _, count, unchanged = write_observations(records, known, publication)
     return {"versions_created": count, "unchanged": unchanged}
 
 

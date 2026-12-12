@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 from monitoring.models import Formula
 from django.db import transaction
 from .selectors import chart_rows, observation_queryset
-from .observations import upsert_observation
+from .observations import write_observations
 
 
 def calculate_expression(expression, components):
@@ -49,7 +49,7 @@ def recompute_formulas(changed_codes=None):
     latest = {}
     for f in (
         Formula.objects.filter(methodology__approved=True, indicator__is_active=True)
-        .select_related("indicator", "methodology")
+        .select_related("indicator__question", "methodology")
         .order_by("indicator_id", "-methodology__version")
     ):
         latest.setdefault(f.indicator.code, f)
@@ -97,6 +97,7 @@ def recompute_formulas(changed_codes=None):
     qs = observation_queryset({}).filter(indicator__code__in=needed)
     for row in chart_rows(qs):
         by_indicator[row["indicator_code"]][row["id"]] = row
+    inputs_needed = {c for f in ordered for c in f.expression.get("components", [])}
     for f in ordered:
         codes = f.expression.get("components", [])
         if not codes or len(codes) != len(set(codes)):
@@ -118,6 +119,7 @@ def recompute_formulas(changed_codes=None):
                 labels[key] = row["period_label"]
         if not groups:
             result["limitations"].append(f"{f.indicator.code}: нет проверенных компонентов.")
+        records = []
         for key, by_code in groups.items():
             reasons = []
             if any(len(by_code.get(c, [])) != 1 for c in codes):
@@ -160,10 +162,15 @@ def recompute_formulas(changed_codes=None):
                 "status": "pending" if reasons else "verified",
                 "issues": reasons,
             }
-            obs, changed = upsert_observation(record, method="auto")
-            if changed:
-                result["versions_created"] += 1
-                # Downstream formulas need the persisted (rounded) value and correction status.
-                updated = next(chart_rows(observation_queryset({}, observation_ids=[obs.pk])))
-                by_indicator[f.indicator.code][obs.pk] = updated
+            question_versions = [c.get("question_version_id") for c in components]
+            if any(question_versions):
+                record["provenance"]["component_question_versions"] = question_versions
+            records.append(record)
+        code = f.indicator.code
+        _, created, _ = write_observations(records, {code: f.indicator})
+        result["versions_created"] += created
+        if created and code in inputs_needed:
+            # Dependants use persisted rounding, status and any active corrections.
+            refreshed = chart_rows(observation_queryset({"indicator": code}))
+            by_indicator[code] = {row["id"]: row for row in refreshed}
     return result

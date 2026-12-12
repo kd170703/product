@@ -44,6 +44,9 @@
               {{ rows_count }}
             </dd>
           </dl>
+          {% if previous %}
+            <a href="?{{ comparison_query }}#changes">Сравнить с версией № {{ previous.pk }}</a>
+          {% endif %}
           {% if can_edit %}
             <form method="post">
               {% csrf_token %}
@@ -63,6 +66,38 @@
         </div>
       </div>
     </section>
+
+    {% if previous and compare %}
+      <section id="changes" class="report-changes" aria-labelledby="change-title">
+        <h2 id="change-title">Изменения с версии № {{ previous.pk }}</h2>
+        {% if changes == None %}
+          <p>В этой версии нет идентификаторов для точного сравнения.</p>
+        {% elif changes %}
+          <p>Изменённых наблюдений при тех же фильтрах — {{ changes.paginator.count }}.</p>
+          <ul>
+            {% for change in changes %}
+              <li>
+                {% if change.pk %}
+                  <a href="{% url 'monitoring:observation_detail' change.pk %}">{{ change.name }}</a>
+                {% else %}
+                  <strong>{{ change.name }}</strong>
+                {% endif %}
+                <div>{{ change.period }} · {{ change.detail }}</div>
+                <div>{{ change.reason }} · {{ change.before }} → {{ change.after }}</div>
+              </li>
+            {% endfor %}
+          </ul>
+          {% if changes.has_previous %}
+            <a href="?{{ comparison_query }}&amp;change_page={{ changes.previous_page_number }}#changes">Назад</a>
+          {% endif %}
+          {% if changes.has_next %}
+            <a href="?{{ comparison_query }}&amp;change_page={{ changes.next_page_number }}#changes">Далее</a>
+          {% endif %}
+        {% else %}
+          <p>Состав выборки, версии данных, методики и ручные правки не изменились.</p>
+        {% endif %}
+      </section>
+    {% endif %}
 
     <section class="report-archive"
              id="report-archive"

@@ -232,7 +232,7 @@
                     <strong>{{ row.indicator_name }}</strong>
                     {% if row.answer %}<div class="cell-meta">{{ row.answer }}</div>{% endif %}
                     {% if row.group %}<div class="cell-meta">{{ row.group }}</div>{% endif %}
-                    <div class="cell-meta">{{ row.indicator_code|default:row.indicator_key }}</div>
+                    <div class="cell-meta">{% firstof row.indicator_code row.indicator_key %}</div>
                   </td>
                   <td role="cell" data-label="Значение">
                     <div class="number-cell import-cell-value">

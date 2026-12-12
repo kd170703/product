@@ -25,7 +25,7 @@ from monitoring.models import (
     QuestionVersion,
     DataIssue,
 )
-from .observations import require_editor, upsert_observation, validate_record
+from .observations import require_editor, write_observations, validate_record
 from .registry_parser import parse_registry
 
 logger = logging.getLogger(__name__)
@@ -359,6 +359,7 @@ def confirm_batch(batch, user):
     by_issue = {i.get("key"): i for i in payload.get("issues", []) if isinstance(i, dict)}
     known = indicator_map(payload, active=True)
     created = unchanged = skipped_deleted = 0
+    records = []
     for raw in payload["observations"]:
         r = dict(raw)
         r["indicator_code"] = r.get("indicator_code") or r.get("indicator_key")
@@ -377,15 +378,10 @@ def confirm_batch(batch, user):
             r["question_version_id"] = qvs[r["question_key"]].pk
         if r.get("study_key") in waves:
             r["wave_id"] = waves[r["study_key"]].pk
-        _, changed = upsert_observation(
-            r,
-            publication=publication,
-            user=user,
-            indicator=known[r["indicator_code"]],
-            method="gpt" if batch.kind == "gpt" else "manual",
-        )
-        created += int(changed)
-        unchanged += int(not changed)
+        records.append(r)
+    _, created, unchanged = write_observations(
+        records, known, publication, user, "gpt" if batch.kind == "gpt" else "manual"
+    )
     for i in payload.get("issues", []):
         if not isinstance(i, dict):
             i = {"code": "warning", "message": str(i)}

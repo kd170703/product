@@ -304,3 +304,22 @@
     justify-self: stretch;
   }
 }
+
+.report-changes {
+  padding: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--report-border);
+  border-radius: 1rem;
+  scroll-margin-top: 5rem;
+  overflow-wrap: anywhere;
+}
+
+.report-changes ul {
+  padding: 0;
+  list-style: none;
+}
+
+.report-changes li {
+  padding-block: 0.75rem;
+  border-top: 1px solid var(--report-border);
+}

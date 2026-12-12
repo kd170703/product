@@ -65,7 +65,9 @@ jobs:
         run: |
           python manage.py check
           python manage.py makemigrations --check --dry-run
+          export DJANGO_MANIFEST_STATIC=1
           python manage.py collectstatic --noinput
+          python manage.py shell -c 'from django.templatetags.static import static; assert all(not static("monitoring/" + name).endswith(name) for name in ("app.js", "dashboard.css"))'
       - name: Run tests
         run: |
           coverage run --source=monitoring manage.py test tests --noinput
@@ -83,17 +85,6 @@ jobs:
         run: |
           ruff check .
           ruff format --check .
-      - name: Show formatting fixes
-        if: failure()
-        run: |
-          ruff check --fix . || true
-          ruff format .
-          djlint templates --reformat || true
-          npm run format
-          git diff --stat
-          git diff -- '*.html' '*.css' '*.js'
-          git diff -- '*.py'
-
       - name: Validate production Compose and Caddy configuration
         run: sh scripts/ci-production-smoke.sh config
 
@@ -155,7 +146,7 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
-          file: Dockerfile.backup
+          file: backup/Dockerfile
           platforms: linux/amd64
           push: true
           tags: |
@@ -173,7 +164,10 @@ jobs:
           BACKUP_IMAGE: ghcr.io/kd170703/product-backup@${{ steps.backup.outputs.digest }}
         run: |
           for image in "$APP_IMAGE" "$BACKUP_IMAGE"; do
-            docker run --rm aquasec/trivy:0.65.0 image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$image"
+            docker pull "$image"
+            docker save "$image" -o "$RUNNER_TEMP/scan.tar"
+            docker run --rm -v "$RUNNER_TEMP/scan.tar:/scan.tar:ro" aquasec/trivy:0.65.0 image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --input /scan.tar
+            rm "$RUNNER_TEMP/scan.tar"
           done
       - name: Smoke-test production images and restore a synthetic backup
         env:

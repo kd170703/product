@@ -42,7 +42,7 @@ class IndicatorAdmin(admin.ModelAdmin):
         return False
 
     list_display = ["code", "name", "section", "unit", "is_active"]
-    list_filter = ["section", "topics", "is_active"]
+    list_filter = ["section", "topics", "is_active", "quarterly_expected"]
     search_fields = ["code", "name"]
     filter_horizontal = ["topics"]
 

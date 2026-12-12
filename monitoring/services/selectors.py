@@ -1,9 +1,9 @@
 from collections import defaultdict
 from decimal import Decimal
 from django.db.models import Q, Prefetch, FilteredRelation
-from monitoring.models import Observation, ManualCorrection, Methodology
-from .periods import normalize_period_filters, matches_period
-from .charts import build_chart_specs
+from monitoring.models import Observation, ManualCorrection, Methodology, Indicator
+from .periods import normalize_period_filters, _date
+from .charts import chart_groups, chart_order, render_chart_groups
 from .presentation import clean_public_data
 
 
@@ -41,19 +41,15 @@ def observation_queryset(filters, section=None, *, observation_ids=None):
         )
     if filters.get("_period_error"):
         return qs.none()
-    if filters.get("period_mode") != "all":
-        # The source label can override the dates, including mixed year/quarter labels.
-        fields = ("period_kind", "period_start", "period_end", "period_label")
-        periods = qs.order_by().values("id", *fields).iterator(chunk_size=2000)
-        cache = {}
-        ids = []
-        for record in periods:
-            key = tuple(record[k] for k in fields)
-            if key not in cache:
-                cache[key] = matches_period(record, filters)
-            if cache[key]:
-                ids.append(record["id"])
-        qs = qs.filter(pk__in=ids)
+    if filters["period_mode"] in {"year", "quarter"}:
+        qs = qs.filter(report_year=filters["period_year"])
+        if filters["period_mode"] == "quarter":
+            qs = qs.filter(report_quarter=filters["period_quarter"])
+    elif filters["period_mode"] == "date":
+        if filters.get("start"):
+            qs = qs.filter(range_start__gte=_date(filters["start"]))
+        if filters.get("end"):
+            qs = qs.filter(range_end__lte=_date(filters["end"]))
     quality = filters.get("quality")
     if quality in QUALITY:
         qs = with_quality(qs).filter(quality=quality)
@@ -270,10 +266,36 @@ def chart_rows(qs):
     """Only chart dimensions and values. Do not fetch version history or topics."""
     for obs in (
         qs.select_related("indicator", "current_version__publication__source")
+        .only(
+            "wave_id",
+            "question_version_id",
+            "territory",
+            "period_start",
+            "period_end",
+            "period_label",
+            "period_kind",
+            "group",
+            "answer",
+            "indicator__code",
+            "indicator__name",
+            "indicator__section",
+            "current_version__publication__source__name",
+            "current_version__publication__source__url",
+            "current_version__publication__url",
+            "current_version__provenance",
+            "current_version__unit",
+            "current_version__value",
+            "current_version__data_state",
+            "current_version__status",
+            "current_version__numerator",
+            "current_version__denominator",
+        )
         .prefetch_related(
             Prefetch(
                 "corrections",
-                queryset=ManualCorrection.objects.filter(active=True),
+                queryset=ManualCorrection.objects.filter(active=True).only(
+                    "observation_id", "value", "data_state", "conflict"
+                ),
                 to_attr="active_corrections",
             )
         )
@@ -313,7 +335,7 @@ def chart_rows(qs):
         }
 
 
-def dashboard_payload(filters, section=None, *, page_number=None):
+def dashboard_payload(filters, section=None, *, page_number=None, chart_number=None):
     from django.core.paginator import Paginator
     from django.db.models import Count
     from urllib.parse import urlencode
@@ -325,12 +347,38 @@ def dashboard_payload(filters, section=None, *, page_number=None):
     statuses = with_quality(base)
     totals = dict(statuses.order_by().values_list("quality").annotate(total=Count("pk")))
     selection = statuses.filter(quality=quality) if quality in QUALITY else base
+    awaiting = []
+    if (
+        filters["period_mode"] == "quarter"
+        and not filters.get("_period_error")
+        and not filters.get("q")
+    ):
+        expected = Indicator.objects.filter(is_active=True, quarterly_expected=True)
+        for key, field in (
+            ("indicator", "code"),
+            ("section", "section"),
+            ("topic", "topics__slug"),
+        ):
+            if filters.get(key):
+                expected = expected.filter(**{field: filters[key]})
+        if filters.get("territory"):
+            expected = expected.filter(
+                Q(source__territory=filters["territory"]) | Q(source__isnull=True)
+            )
+        awaiting = expected.exclude(pk__in=base.order_by().values("indicator_id")).select_related(
+            "source"
+        )
     page = Paginator(detailed(selection), 50).get_page(page_number)
     rows = serialize_observations(page.object_list)
     page.object_list = rows
     points = list(chart_rows(selection))
-    charts = clean_public_data(
-        [{k: v for k, v in chart.items() if k != "rows"} for chart in build_chart_specs(points)]
+    groups = sorted(chart_groups(points), key=chart_order)
+    chart_page = Paginator(groups, 4).get_page(chart_number)
+    chart_page.object_list = clean_public_data(
+        [
+            {k: v for k, v in chart.items() if k != "rows"}
+            for chart in render_chart_groups(chart_page.object_list)
+        ]
     )
     choices = []
     for key, label in [("all", "Все записи"), *QUALITY.items()]:
@@ -356,10 +404,12 @@ def dashboard_payload(filters, section=None, *, page_number=None):
         "rows": rows,
         "page_obj": page,
         "stats": {"observations": page.paginator.count},
-        "charts": charts,
+        "chart_page": chart_page,
+        "charts": chart_page.object_list,
         "warnings": warnings,
         "accuracy": weighted_accuracy(points) if section == "fintest" else {},
         "quality_choices": choices,
+        "awaiting": awaiting,
         "total_count": sum(totals.values()),
         "selected_quality": QUALITY.get(quality),
         "limitation": "Возрастные срезы появятся при загрузке соответствующих групп респондентов."

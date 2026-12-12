@@ -23,6 +23,7 @@ class IndicatorForm(forms.ModelForm):
             "section",
             "unit",
             "period_kind",
+            "quarterly_expected",
             "definition",
             "notes",
             "topics",

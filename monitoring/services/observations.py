@@ -119,30 +119,20 @@ def _hash(obj):
     ).hexdigest()
 
 
-@transaction.atomic
-def upsert_observation(record, publication=None, user=None, method="auto", *, indicator=None):
-    if method in ["manual", "gpt"]:
-        require_editor(user)
-    code = record.get("indicator_code") or record.get("indicator_key")
-    if indicator is None or indicator.code != code:
-        indicator = Indicator.objects.select_related("question").get(code=code)
-    if not indicator.is_active:
-        raise ValidationError("Показатель удалён из активного реестра.")
+def _prepare(record, indicator, question_version, answer_option, wave_for):
     r = validate_record(record, indicator)
     qv = None
     if r.get("question_version_id"):
-        qv = QuestionVersion.objects.get(pk=r["question_version_id"], question__indicator=indicator)
+        qv = question_version(indicator.pk, r["question_version_id"])
     elif hasattr(indicator, "question"):
-        qv = indicator.question.versions.order_by("-version").first()
+        qv = question_version(indicator.pk, None)
     option = None
     answer = str(r.get("answer") or "")[:1500]
     if qv and answer:
-        option, _ = AnswerOption.objects.get_or_create(
-            question_version=qv, code=_hash(answer)[:32], defaults={"label": answer}
-        )
+        option = answer_option(qv.pk, answer)
     wave = None
     if r.get("wave_id"):
-        wave = Wave.objects.get(pk=r["wave_id"])
+        wave = wave_for(r["wave_id"])
     dim = {
         "indicator": indicator.pk,
         "question_version": qv.pk if qv else None,
@@ -157,9 +147,10 @@ def upsert_observation(record, publication=None, user=None, method="auto", *, in
     # Raw label is a dimension only when there are no machine-readable dates.
     if not r["period_start"] and not r["period_end"]:
         dim["raw_period"] = r["period_label"]
-    obs, _ = Observation.objects.get_or_create(
-        dimension_key=_hash(dim),
-        defaults={
+
+    return (
+        _hash(dim),
+        {
             "indicator": indicator,
             "question_version": qv,
             "answer_option": option,
@@ -172,8 +163,11 @@ def upsert_observation(record, publication=None, user=None, method="auto", *, in
             "group": r.get("group") or "",
             "answer": answer,
         },
+        r,
     )
-    obs = Observation.objects.select_for_update().get(pk=obs.pk)
+
+
+def _version(obs, r, publication, user, method):
     provenance = r.get("provenance") or r.get("source") or {}
     if isinstance(provenance, str):
         provenance = {"text": provenance}
@@ -203,7 +197,7 @@ def upsert_observation(record, publication=None, user=None, method="auto", *, in
         obs.current_version.content_hash == digest
         or obs.current_version.provenance.get("_source_hash") == digest
     ):
-        return obs, False
+        return None
     current = obs.current_version
     if (
         current
@@ -228,7 +222,7 @@ def upsert_observation(record, publication=None, user=None, method="auto", *, in
             for k in ["file", "sheet", "cell", "page", "url", "raw_value", "answer_count"]
         )
         if same_fields and same_location:
-            return obs, False
+            return None
     if (
         obs.current_version
         and publication
@@ -239,7 +233,7 @@ def upsert_observation(record, publication=None, user=None, method="auto", *, in
         r["issues"].append(
             "Разные источники дают наблюдение с одинаковыми измерениями. Требуется сверка."
         )
-    version = ObservationVersion.objects.create(
+    return ObservationVersion(
         observation=obs,
         number=(obs.current_version.number + 1 if obs.current_version else 1),
         value=r["value"],
@@ -260,10 +254,95 @@ def upsert_observation(record, publication=None, user=None, method="auto", *, in
         reason=r.get("reason") or "",
         methodology_id=r.get("methodology_id"),
     )
-    obs.current_version = version
-    obs.save(update_fields=["current_version"])
-    obs.corrections.filter(active=True).update(conflict=True)
-    return obs, True
+
+
+@transaction.atomic
+def write_observations(records, indicators, publication=None, user=None, method="auto"):
+    """Lock by stable key and keep the same audit and conflict rules for UI and files."""
+    from functools import lru_cache
+    from itertools import batched
+
+    if method in ("manual", "gpt"):
+        require_editor(user)
+
+    @lru_cache(maxsize=2048)
+    def question_version(indicator_id, version_id):
+        versions = QuestionVersion.objects.filter(question__indicator_id=indicator_id)
+        return versions.get(pk=version_id) if version_id else versions.order_by("-version").first()
+
+    @lru_cache(maxsize=2048)
+    def answer_option(version_id, answer):
+        return AnswerOption.objects.get_or_create(
+            question_version_id=version_id, code=_hash(answer)[:32], defaults={"label": answer}
+        )[0]
+
+    @lru_cache(maxsize=2048)
+    def wave_for(pk):
+        return Wave.objects.get(pk=pk)
+
+    created = unchanged = 0
+    last = None
+    seen = set()
+    for chunk in batched(records, 500):
+        candidates = []
+        pending = {}
+        for record in chunk:
+            code = record.get("indicator_code") or record.get("indicator_key")
+            indicator = indicators[code]
+            if not indicator.is_active:
+                raise ValidationError("Показатель удалён из активного реестра.")
+            key, defaults, row = _prepare(
+                record, indicator, question_version, answer_option, wave_for
+            )
+            if key in seen:
+                raise ValidationError(
+                    "После сопоставления справочников найдены повторяющиеся наблюдения."
+                )
+            seen.add(key)
+            obs = Observation(dimension_key=key, **defaults)
+            obs.set_calendar()
+            candidates.append(obs)
+            pending[key] = row
+        candidates.sort(key=lambda obs: obs.dimension_key)
+        Observation.objects.bulk_create(candidates, ignore_conflicts=True)
+        locked = (
+            Observation.objects.filter(dimension_key__in=pending)
+            .select_for_update(of=("self",))
+            .select_related("current_version__publication")
+            .order_by("dimension_key")
+        )
+        versions = []
+        changed = []
+        for obs in locked:
+            last = obs
+            version = _version(obs, pending.pop(obs.dimension_key), publication, user, method)
+            if version is None:
+                unchanged += 1
+            else:
+                versions.append(version)
+                changed.append(obs)
+        if pending:
+            raise ValidationError("Не все наблюдения удалось сопоставить.")
+        if versions:
+            ObservationVersion.objects.bulk_create(versions)
+            for obs, version in zip(changed, versions, strict=True):
+                obs.current_version = version
+            Observation.objects.bulk_update(changed, ["current_version"])
+            ManualCorrection.objects.filter(observation__in=changed, active=True).update(
+                conflict=True
+            )
+            created += len(changed)
+    return last, created, unchanged
+
+
+def upsert_observation(record, publication=None, user=None, method="auto", *, indicator=None):
+    if method in ("manual", "gpt"):
+        require_editor(user)
+    code = record.get("indicator_code") or record.get("indicator_key")
+    if indicator is None or indicator.code != code:
+        indicator = Indicator.objects.select_related("question").get(code=code)
+    obs, created, _ = write_observations([record], {code: indicator}, publication, user, method)
+    return obs, bool(created)
 
 
 @transaction.atomic

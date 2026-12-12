@@ -357,3 +357,16 @@ def period_label_for_filters(filters):
         start, end = _date(filters.get("start")), _date(filters.get("end"))
         return f"{start.strftime('%d.%m.%Y') if start else 'Начало не задано'} — {end.strftime('%d.%m.%Y') if end else 'Конец не задан'}"
     return "Все периоды"
+
+
+def calendar_fields(record):
+    """Materialize search keys without changing dates reported by a source."""
+    period = classify_period(record)
+    return {
+        "report_year": period["year"],
+        "report_quarter": None
+        if period["kind"] in {"year", "halfyear", "ambiguous", "unknown"}
+        else period["quarter"],
+        "range_start": period["start"] or period["end"],
+        "range_end": period["end"],
+    }

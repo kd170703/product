@@ -170,6 +170,7 @@ class Wave(models.Model):
 
 
 class Indicator(models.Model):
+    quarterly_expected = models.BooleanField("Ожидается каждый квартал", default=False)
     is_active = models.BooleanField("В активном реестре", default=True)
     deleted_at = models.DateTimeField("Дата удаления из реестра", null=True, blank=True)
     deleted_by = models.ForeignKey(
@@ -306,6 +307,36 @@ class Formula(models.Model):
 
 
 class Observation(models.Model):
+    report_year = models.PositiveSmallIntegerField("Отчётный год", null=True, editable=False)
+    report_quarter = models.PositiveSmallIntegerField("Отчётный квартал", null=True, editable=False)
+    range_start = models.DateField("Начало для поиска", null=True, editable=False)
+    range_end = models.DateField("Окончание для поиска", null=True, editable=False)
+
+    def set_calendar(self):
+        from .services.periods import calendar_fields
+
+        for field, value in calendar_fields(self).items():
+            setattr(self, field, value)
+
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        if fields is None or set(fields) & {
+            "period_start",
+            "period_end",
+            "period_kind",
+            "period_label",
+        }:
+            self.set_calendar()
+            if fields is not None:
+                kwargs["update_fields"] = {
+                    *fields,
+                    "report_year",
+                    "report_quarter",
+                    "range_start",
+                    "range_end",
+                }
+        return super().save(*args, **kwargs)
+
     dimension_key = models.CharField(max_length=64, unique=True, verbose_name="Ключ наблюдения")
     indicator = models.ForeignKey(
         Indicator, on_delete=models.PROTECT, related_name="observations", verbose_name="Показатель"
@@ -347,6 +378,7 @@ class Observation(models.Model):
         verbose_name = "Наблюдение"
         verbose_name_plural = "Наблюдения"
         indexes = [
+            models.Index(fields=["report_year", "report_quarter"], name="obs_report_period_idx"),
             models.Index(fields=["period_end"], name="obs_end_idx"),
             models.Index(fields=["territory", "period_end"], name="obs_area_end_idx"),
         ]

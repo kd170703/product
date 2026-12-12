@@ -43,6 +43,27 @@
       </section>
     {% endif %}
 
+    {% if awaiting %}
+      <details class="panel pending-publications">
+        <summary>Нет записей за квартал · {{ awaiting|length }} показателей</summary>
+        <ul>
+          {% for item in awaiting %}
+            <li>
+              {{ item.name }} ·
+              {% if item.source %}
+                <a href="{% url 'monitoring:sources' %}#source-{{ item.source.pk }}">{{ item.source.name }}</a>
+                <div class="cell-meta">
+                  Последняя публикация {{ item.source.last_publication_date|date:'d.m.Y'|default:'не указана' }} · Успешная проверка {{ item.source.last_success|date:'d.m.Y H:i'|default:'ещё не проводилась' }}
+                </div>
+              {% else %}
+                <a href="{% url 'monitoring:sources' %}?tab=indicators">Источник не назначен</a>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% endif %}
+
     <div class="dashboard-workspace-bar">
       <nav class="dashboard-view-switch" aria-label="Представление данных">
         <a href="#observation-register" data-dashboard-view>{% icon 'database' %} Реестр</a>
