@@ -7,6 +7,7 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.exceptions import ValidationError
 from django.db import transaction,connection,IntegrityError
+from django.db.models import Q
 from django.utils import timezone
 from monitoring.models import Source,LoadRun,Publication,ImportBatch,DataIssue,Indicator
 from .adapters import discover,fetch_url,parse_file,AdapterError
@@ -38,12 +39,25 @@ def enqueue_source(source,user=None,trigger='manual'):
 
 
 def schedule_due(now=None):
-    now=now or timezone.now();count=0
-    for src in Source.objects.filter(enabled=True).exclude(frequency='manual'):
-        if src.next_due is None:
-            src.next_due=next_due(src,now-timedelta(seconds=1));src.save(update_fields=['next_due']);continue
-        if src.next_due<=now:
-            enqueue_source(src,trigger='schedule');src.next_due=next_due(src,now);src.save(update_fields=['next_due']);count+=1
+    now = now or timezone.now()
+    eligible = Source.objects.filter(
+        Q(next_due__lte=now) | Q(next_due__isnull=True), enabled=True
+    ).exclude(frequency='manual')
+    count = 0
+    for source_id in eligible.order_by('pk').values_list('pk', flat=True):
+        with transaction.atomic():
+            # Recheck after locking so a concurrent edit or scheduler can advance the date.
+            source = eligible.select_for_update(no_key=True, skip_locked=True).filter(pk=source_id).first()
+            if source is None:
+                continue
+            if source.next_due is None:
+                source.next_due = next_due(source, now - timedelta(seconds=1))
+            else:
+                if not source.runs.filter(status__in=['queued', 'running', 'retry']).exists():
+                    enqueue_source(source, trigger='schedule')
+                source.next_due = next_due(source, now)
+                count += 1
+            source.save(update_fields=['next_due'])
     return count
 
 

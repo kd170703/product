@@ -2,7 +2,8 @@
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from monitoring.models import Formula
-from .selectors import filtered_observations
+from django.db import transaction
+from .selectors import chart_rows, observation_queryset
 from .observations import upsert_observation
 
 
@@ -24,10 +25,12 @@ def calculate_expression(expression,components):
 
 
 def _dimension(row):
-    return (row['territory'],row['period_start'],row['period_end'],row['period_kind'],row['group'],row['answer'])
+    return (row['territory'],row['period_start'],row['period_end'],row['period_kind'],row['group'],row['answer'],row.get('wave_id'),
+            row['period_label'] if not row['period_start'] and not row['period_end'] else '')
 
 
-def recompute_formulas():
+@transaction.atomic
+def recompute_formulas(changed_codes=None):
     result={'versions_created':0,'limitations':[]}
     latest={}
     for f in Formula.objects.filter(methodology__approved=True,indicator__is_active=True).select_related('indicator','methodology').order_by('indicator_id','-methodology__version'):
@@ -45,15 +48,34 @@ def recompute_formulas():
         for code in latest:visit(code)
     except ValueError as exc:
         result['limitations'].append(str(exc));return result
+    if changed_codes is not None:
+        affected = set(changed_codes)
+        selected = []
+        for formula in ordered:
+            if formula.indicator.code in affected or affected.intersection(formula.expression.get('components', [])):
+                affected.add(formula.indicator.code)
+                selected.append(formula)
+        ordered = selected
+    if not ordered:
+        return result
+
+    # Load original dimensions once. Presentation cleanup must never merge groups.
+    needed = {f.indicator.code for f in ordered}
+    needed.update(code for f in ordered for code in f.expression.get('components', []))
+    by_indicator = defaultdict(dict)
+    qs = observation_queryset({}).filter(indicator__code__in=needed)
+    for row in chart_rows(qs):
+        by_indicator[row['indicator_code']][row['id']] = row
     for f in ordered:
         codes=f.expression.get('components',[])
         if not codes or len(codes)!=len(set(codes)):
             result['limitations'].append(f'{f.indicator.code}: не определены независимые компоненты.');continue
         groups=defaultdict(lambda:defaultdict(list));labels={}
-        for row in filtered_observations({}):
+        inputs = [*codes, f.indicator.code]
+        for row in (item for code in inputs for item in by_indicator[code].values()):
             if row['indicator_code'] in codes:
                 key=_dimension(row);groups[key][row['indicator_code']].append(row);labels[key]=row['period_label']
-            elif row['indicator_code']==f.indicator.code and row.get('provenance',{}).get('formula_id'):
+            elif row['indicator_code']==f.indicator.code and row.get('formula_id'):
                 key=_dimension(row);groups[key];labels[key]=row['period_label']
         if not groups:result['limitations'].append(f'{f.indicator.code}: нет проверенных компонентов.')
         for key,by_code in groups.items():
@@ -66,6 +88,11 @@ def recompute_formulas():
                 try:value=calculate_expression(f.expression,components)
                 except (ValueError,InvalidOperation,KeyError) as exc:reasons.append(str(exc))
             if reasons:result['limitations'].append(f'{f.indicator.code}: {" ".join(reasons)}')
-            record={'indicator_code':f.indicator.code,'value':str(value) if value is not None else None,'data_state':'value' if value is not None else 'missing','unit':f.indicator.unit,'territory':key[0],'period_start':key[1],'period_end':key[2],'period_kind':key[3],'period_label':labels[key],'group':key[4],'answer':key[5],'methodology_id':f.methodology_id,'provenance':{'formula_id':f.pk,'methodology_version':f.methodology.version,'component_versions':[c['version_id'] for c in components]},'status':'pending' if reasons else 'verified','issues':reasons}
-            _,changed=upsert_observation(record,method='auto');result['versions_created']+=int(changed)
+            record={'indicator_code':f.indicator.code,'value':str(value) if value is not None else None,'data_state':'value' if value is not None else 'missing','unit':f.indicator.unit,'territory':key[0],'period_start':key[1],'period_end':key[2],'period_kind':key[3],'period_label':labels[key],'group':key[4],'answer':key[5],'wave_id':key[6],'methodology_id':f.methodology_id,'provenance':{'formula_id':f.pk,'methodology_version':f.methodology.version,'component_versions':[c['version_id'] for c in components]},'status':'pending' if reasons else 'verified','issues':reasons}
+            obs, changed = upsert_observation(record, method='auto')
+            if changed:
+                result['versions_created'] += 1
+                # Downstream formulas need the persisted (rounded) value and correction status.
+                updated = next(chart_rows(observation_queryset({}, observation_ids=[obs.pk])))
+                by_indicator[f.indicator.code][obs.pk] = updated
     return result

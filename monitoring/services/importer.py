@@ -1,4 +1,5 @@
 """Предпросмотр импорта отдельно от подтверждённой транзакционной записи."""
+import logging
 import csv,hashlib,io,json,zipfile
 from pathlib import Path
 from django.core.files.base import ContentFile
@@ -9,6 +10,8 @@ from openpyxl import load_workbook
 from monitoring.models import (ImportBatch,Source,Publication,Topic,TopicAlias,Indicator,Study,Wave,Question,QuestionVersion,DataIssue)
 from .observations import require_editor,upsert_observation,validate_record
 from .registry_parser import parse_registry
+
+logger = logging.getLogger(__name__)
 
 MAX_FILE=25*1024*1024
 
@@ -33,6 +36,15 @@ def generic_preview(path):
     return {'schema_version':1,'observations':rows,'issues':[],'summary':{'observations':len(rows)}}
 
 
+def indicator_map(payload, *, active=False):
+    codes = {str(r.get('indicator_code') or r.get('indicator_key') or '')
+             for r in payload['observations'] if isinstance(r, dict)}
+    qs = Indicator.objects.select_related('question')
+    if active:
+        qs = qs.filter(is_active=True)
+    return qs.in_bulk(codes, field_name='code')
+
+
 def validate_preview(payload):
     if not isinstance(payload,dict) or not isinstance(payload.get('observations'),list): raise ValidationError('Нет списка observations.')
     if len(payload['observations'])>100000: raise ValidationError('Слишком много записей. Разделите файл.')
@@ -44,12 +56,15 @@ def validate_preview(payload):
     for issue in issues:
         if isinstance(issue,dict) and issue.get('severity')=='error':payload['errors'].append({'row':0,'message':issue.get('message') or issue.get('description') or str(issue)})
     proposed={i.get('key') or i.get('code'):i for i in payload.get('indicators',[])}
+    known = indicator_map(payload)
     for n,raw in enumerate(payload['observations'],1):
         try:
             code=raw.get('indicator_code') or raw.get('indicator_key')
-            indicator=Indicator.objects.filter(code=code).first()
+            indicator=known.get(code)
             if indicator is None and code in proposed:
                 spec=proposed[code]; indicator=Indicator(code=code,unit=spec.get('unit') or '',section=spec.get('section','statistics'),name=spec.get('name',code))
+            if code and indicator is None:
+                raise ValidationError(f'Неизвестный показатель: {code}')
             checked=validate_record({**raw,'unit':raw.get('unit') or 'Не уточнено'},indicator)
             dimensions=(checked['indicator_code'],checked['territory'],str(checked['period_start']),str(checked['period_end']),checked['period_label'] if not checked['period_start'] and not checked['period_end'] else '',checked['period_kind'],str(raw.get('group') or ''),str(raw.get('answer') or ''),str(raw.get('question_version_id') or raw.get('question_version') or ''),str(raw.get('study_key') or raw.get('wave_id') or ''))
             if dimensions in seen_dimensions:raise ValidationError('Повторяющиеся измерения внутри файла. Сверьте дубли до подтверждения импорта.')
@@ -96,8 +111,9 @@ def create_preview(file,user,kind='registry',source=None):
         else: payload=generic_preview(batch.file.path)
         batch.preview=validate_preview(payload);batch.save(update_fields=['preview'])
     except Exception as exc:
+        logger.exception("Import preview failed (batch=%s)", batch.pk)
         batch.status='error';batch.result={'error':str(exc)};batch.save(update_fields=['status','result'])
-        raise ValidationError(f'Не удалось разобрать файл: {exc}')
+        raise ValidationError(f'Не удалось разобрать файл: {exc}') from exc
     return batch
 
 
@@ -168,11 +184,12 @@ def confirm_batch(batch,user):
             publication.file.save(Path(batch.file.name).name,ContentFile(content),save=False);publication.save()
     waves,qvs=register_definitions(payload,source)
     by_issue={i.get('key'):i for i in payload.get('issues',[]) if isinstance(i,dict)}
+    known = indicator_map(payload, active=True)
     created=unchanged=skipped_deleted=0
     for raw in payload['observations']:
         r=dict(raw)
         r['indicator_code']=r.get('indicator_code') or r.get('indicator_key')
-        if not Indicator.objects.filter(code=r['indicator_code'],is_active=True).exists():
+        if r['indicator_code'] not in known:
             skipped_deleted+=1;continue
         r['unit']=r.get('unit') or 'Не уточнено'
         r['issues']=[by_issue[x].get('message',str(x)) if isinstance(x,str) and x in by_issue else str(x) for x in r.get('issues',[])]
@@ -180,12 +197,12 @@ def confirm_batch(batch,user):
         if batch.kind=='gpt': r['status']='pending'
         if r.get('question_key') in qvs:r['question_version_id']=qvs[r['question_key']].pk
         if r.get('study_key') in waves:r['wave_id']=waves[r['study_key']].pk
-        _,changed=upsert_observation(r,publication=publication,user=user,method='gpt' if batch.kind=='gpt' else 'manual')
+        _,changed=upsert_observation(r,publication=publication,user=user,indicator=known[r['indicator_code']],method='gpt' if batch.kind=='gpt' else 'manual')
         created+=int(changed); unchanged+=int(not changed)
     for i in payload.get('issues',[]):
         if not isinstance(i,dict): i={'code':'warning','message':str(i)}
         DataIssue.objects.get_or_create(batch=batch,code=i.get('key') or i.get('code','warning'),defaults={'description':i.get('message') or i.get('description') or str(i),'severity':i.get('severity','warning'),'references':[i.get('source',{})]})
     from .calculations import recompute_formulas
-    calculations=recompute_formulas()
+    calculations=recompute_formulas(set(known))
     batch.source=source;batch.publication=publication;batch.status='confirmed';batch.confirmed_at=timezone.now();batch.result={'versions_created':created,'unchanged':unchanged,'skipped_deleted':skipped_deleted,'issues':len(payload.get('issues',[])),'calculations':calculations};batch.save()
     return batch.result

@@ -14,27 +14,27 @@
   flex-direction: column;
   padding: var(--space-5) var(--space-3);
   overflow-y: auto;
-  border-right: 1px solid #244362;
-  background: linear-gradient(168deg, #193c5f, #122e49 42%, #10243b);
-  color: var(--inverse-muted);
+  border-right: 1px solid #d5e3f5;
+  background: linear-gradient(155deg, #fff, #f7fbff 60%, #e6f0ff);
+  color: var(--ink);
 }
 
 .sidebar-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  border-bottom: 1px solid rgb(205 228 255 / 18%);
+  border-bottom: 1px solid var(--line);
 }
 
 .sidebar .sidebar-close {
   display: none;
   flex: 0 0 var(--control-height);
-  color: var(--inverse);
+  color: var(--ink);
   font-size: var(--fs-xl);
 }
 
 .sidebar :focus-visible {
-  outline-color: #b6dafe;
+  outline-color: var(--focus);
 }
 
 .brand {
@@ -42,7 +42,7 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-2) var(--space-5);
-  color: var(--inverse);
+  color: var(--ink);
   font-size: var(--fs-base);
   font-weight: 680;
   line-height: 1.25;
@@ -63,7 +63,7 @@
   overflow: hidden;
   padding: 3px;
   border-radius: var(--radius);
-  background: rgb(224 242 255 / 14%);
+  background: var(--blue-soft);
 }
 
 .brand-symbol svg,
@@ -76,7 +76,7 @@
 
 .nav-label {
   margin: var(--space-5) var(--space-3) var(--space-2);
-  color: var(--inverse-subtle);
+  color: var(--muted);
   font-size: var(--fs-xs);
   font-weight: 650;
 }
@@ -95,7 +95,7 @@
   padding: var(--space-3);
   padding-inline-end: var(--space-2);
   border-radius: var(--radius-sm);
-  color: var(--inverse-muted);
+  color: var(--ink);
   font-size: var(--fs-sm);
   line-height: 1.5;
   transition:
@@ -109,14 +109,14 @@
 }
 
 .main-nav a:hover {
-  background: rgb(213 233 255 / 11%);
-  color: var(--inverse);
+  background: var(--blue-soft);
+  color: var(--ink);
   text-decoration: none;
 }
 
 .main-nav a.active {
-  background: #2b527b;
-  box-shadow: inset 3px 0 #a9d8ff;
+  background: var(--blue);
+  box-shadow: 0 4px 12px rgb(21 75 174 / 18%);
   color: var(--inverse);
   font-weight: 650;
 }
@@ -124,7 +124,7 @@
 .sidebar-bottom {
   margin-top: auto;
   padding: var(--space-8) var(--space-3) 0;
-  color: var(--inverse-subtle);
+  color: var(--muted);
   font-size: var(--fs-xs);
 }
 
@@ -135,7 +135,8 @@
   flex-direction: column;
   margin-left: var(--sidebar-width);
   background:
-    radial-gradient(ellipse at 93% -4%, rgb(198 225 250 / 58%), transparent 48rem), var(--bg);
+    radial-gradient(ellipse at 97% 0%, #c8dfff, transparent 39rem),
+    radial-gradient(ellipse at 20% 0%, #e1f4ff, transparent 40rem), var(--bg);
 }
 
 .topbar {
@@ -392,7 +393,7 @@
   }
 
   .sidebar .sidebar-close:hover {
-    background: rgb(213 233 255 / 11%);
+    background: var(--blue-soft);
   }
 
   .sidebar .brand {

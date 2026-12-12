@@ -7,9 +7,13 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count
+from .services.workers import next_due
+from .services.calculations import recompute_formulas
+from .services.observations import review_observation
 from django.http import JsonResponse, UnreadablePostError
-from .services.periods import normalize_period_filters,classify_period
+from .services.periods import normalize_period_filters, classify_period, period_label_for_filters
 from .services.presentation import clean_public_data,clean_public_text
 from .services.charts import build_chart_specs
 from django.shortcuts import get_object_or_404, redirect, render
@@ -19,7 +23,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from .models import (Indicator, Observation, Source, Topic, TopicAlias, ImportBatch, LoadRun, DataIssue, ReportSnapshot, SECTIONS)
 from .forms import (IndicatorForm, ObservationForm, SourceForm, CorrectionForm, ResolutionForm, ImportForm, TopicForm, TopicAliasForm, GptForm)
 from .services.observations import require_editor, upsert_observation, apply_correction, resolve_correction
-from .services.selectors import filtered_observations, dashboard_payload
+from .services.selectors import filtered_observations, dashboard_payload, observation_queryset, QUALITY
 
 def viewer_required(view):
     @wraps(view)
@@ -46,16 +50,16 @@ def _permission(request, name):
 
 
 def _filters(data):
-    allowed = ['q','topic','territory','start','end','section','indicator','period_mode','period_year','period_quarter','period','year','quarter']
+    allowed = ['q','quality','topic','territory','start','end','section','indicator','period_mode','period_year','period_quarter','period','year','quarter']
     return normalize_period_filters({key:str(data.get(key,'')).strip() for key in allowed if str(data.get(key,'')).strip()})
 
 
 def _filter_context(filters):
     years=set(range(2024,timezone.localdate().year+2))
-    for period in Observation.objects.filter(indicator__is_active=True).values('period_label','period_start','period_end','period_kind').distinct():
+    for period in Observation.objects.filter(indicator__is_active=True).order_by().values('period_label','period_start','period_end','period_kind').distinct():
         year=classify_period(period).get('year')
         if year:years.add(year)
-    return {'filters':filters,'has_filters':any(v and not (k=='period_mode' and v=='all') for k,v in filters.items()),'topics':Topic.objects.all(),'period_years':sorted(years,reverse=True),'territories':Observation.objects.filter(indicator__is_active=True).values_list('territory',flat=True).distinct().order_by('territory')}
+    return {'period_caption': period_label_for_filters(filters), 'selected_quality': QUALITY.get(filters.get('quality')), 'filters':filters,'has_filters':any(v and not (k=='period_mode' and v=='all') for k,v in filters.items()),'topics':Topic.objects.all(),'period_years':sorted(years,reverse=True),'territories':Observation.objects.filter(indicator__is_active=True).values_list('territory',flat=True).distinct().order_by('territory')}
 
 
 def _error_text(error):
@@ -72,9 +76,9 @@ def dashboard(request, section=None):
     filters = _filters(request.GET)
     if section:
         filters['section'] = section
-    payload = dashboard_payload(filters, section)
+    payload = dashboard_payload(filters, section, page_number=request.GET.get('page'))
     rows = payload['rows']
-    page = Paginator(rows, 50).get_page(request.GET.get('page'))
+    page = payload['page_obj']
     chart_page = Paginator(payload['charts'], 4).get_page(request.GET.get('chart_page'))
     table_query = request.GET.copy()
     table_query.pop('page', None)
@@ -119,9 +123,9 @@ def observation_detail(request, pk):
             correction_form = CorrectionForm(request.POST, auto_id="correction_%s")
             if correction_form.is_valid():
                 try:
-                    apply_correction(obs, correction_form.cleaned_data['value'], correction_form.cleaned_data['data_state'], correction_form.cleaned_data['reason'], request.user)
-                    from .services.calculations import recompute_formulas
-                    recompute_formulas()
+                    with transaction.atomic():
+                        apply_correction(obs, correction_form.cleaned_data['value'], correction_form.cleaned_data['data_state'], correction_form.cleaned_data['reason'], request.user)
+                        recompute_formulas({obs.indicator.code})
                     messages.success(request, 'Ручная поправка сохранена отдельно от исходного значения.')
                     return redirect('monitoring:observation_detail', pk=pk)
                 except ValidationError as exc:
@@ -130,26 +134,25 @@ def observation_detail(request, pk):
             resolution_form = ResolutionForm(request.POST, auto_id="resolution_%s")
             if resolution_form.is_valid():
                 try:
-                    resolve_correction(active_correction, resolution_form.cleaned_data['choice'], resolution_form.cleaned_data['reason'], request.user)
-                    from .services.calculations import recompute_formulas
-                    recompute_formulas()
+                    with transaction.atomic():
+                        resolve_correction(active_correction, resolution_form.cleaned_data['choice'], resolution_form.cleaned_data['reason'], request.user)
+                        recompute_formulas({obs.indicator.code})
                     messages.success(request, 'Выбор применяемого значения зафиксирован в истории.')
                     return redirect('monitoring:observation_detail', pk=pk)
                 except ValidationError as exc:
                     resolution_form.add_error(None, _error_text(exc))
         elif action == 'review':
-            from .services.observations import review_observation
             try:
-                review_observation(obs, request.POST.get('reason', '').strip(), request.user)
-                from .services.calculations import recompute_formulas
-                recompute_formulas()
+                with transaction.atomic():
+                    review_observation(obs, request.POST.get('reason', '').strip(), request.user)
+                    recompute_formulas({obs.indicator.code})
                 messages.success(request, 'Проверка сохранена новой версией наблюдения.')
                 return redirect('monitoring:observation_detail', pk=pk)
             except ValidationError as exc:
                 messages.error(request, _error_text(exc))
         else:
             messages.error(request, 'Неизвестное действие с наблюдением.')
-    rows = filtered_observations({'indicator': obs.indicator.code})
+    rows = filtered_observations({}, observation_ids=[obs.pk])
     row = next((r for r in rows if r['id'] == obs.pk), None)
     return render(request, 'monitoring/observation_detail.html', {'active': obs.indicator.section, 'observation': obs, 'row': row, 'versions': obs.versions.select_related('created_by', 'publication__source', 'methodology'), 'corrections': obs.corrections.select_related('created_by', 'resolved_by', 'based_on').order_by('-created_at'), 'active_correction': active_correction, 'correction_form': correction_form, 'resolution_form': resolution_form, 'provenance_text': json.dumps(clean_public_data(obs.current_version.provenance),ensure_ascii=False,indent=2) if obs.current_version else ''})
 
@@ -169,9 +172,9 @@ def observation_create(request):
         r['provenance'] = {'url': r.pop('source_url', ''), 'detail': r.pop('source_detail', ''), 'label': 'Ручной ввод'}
         r['status'] = 'pending'
         try:
-            obs, changed = upsert_observation(r, user=request.user, method='manual')
-            from .services.calculations import recompute_formulas
-            recompute_formulas()
+            with transaction.atomic():
+                obs, changed = upsert_observation(r, user=request.user, method='manual')
+                recompute_formulas({obs.indicator.code})
             messages.success(request, 'Наблюдение сохранено.' if changed else 'Такое наблюдение уже сохранено; дубль не создан.')
             return redirect('monitoring:observation_detail', pk=obs.pk)
         except (ValidationError, Indicator.DoesNotExist) as exc:
@@ -199,7 +202,6 @@ def sources(request):
     tab = request.GET.get('tab', 'sources')
     if tab not in ['sources', 'indicators', 'topics', 'issues', 'logs']:
         tab = 'sources'
-    from django.core.paginator import Paginator
     issue_qs=DataIssue.objects.select_related('indicator','batch').order_by('resolved','-pk')
     severity=request.GET.get('severity','')
     if severity in ['info','warning','error']:issue_qs=issue_qs.filter(severity=severity)
@@ -213,18 +215,29 @@ def sources(request):
 @editor_required
 def source_edit(request, pk=None):
     _permission(request, 'change_source' if pk else 'add_source')
-    instance = get_object_or_404(Source, pk=pk) if pk else None
-    form = SourceForm(request.POST or None, instance=instance)
-    if request.method == 'POST' and form.is_valid():
-        source = form.save(commit=False)
-        if source.enabled and source.frequency != 'manual':
-            source.next_due = timezone.now()
-        else:
-            source.next_due = None
-        source.save()
-        messages.success(request, 'Источник и параметры проверки сохранены.')
-        return redirect('monitoring:sources')
+    if request.method == 'POST':
+        with transaction.atomic():
+            instance = get_object_or_404(Source.objects.select_for_update(no_key=True), pk=pk) if pk else None
+            form = SourceForm(request.POST, instance=instance)
+            if form.is_valid():
+                source = form.save(commit=False)
+                changes = set(form.changed_data)
+                schedule_fields = {'enabled', 'frequency', 'schedule_day', 'schedule_time', 'timezone'}
+                if not source.enabled or source.frequency == 'manual':
+                    if source.next_due is not None:
+                        source.next_due = None
+                        changes.add('next_due')
+                elif not pk or changes & schedule_fields:
+                    source.next_due = next_due(source)
+                    changes.add('next_due')
+                source.save(update_fields=changes if pk else None)
+                messages.success(request, 'Источник и параметры проверки сохранены.')
+                return redirect('monitoring:sources')
+    else:
+        instance = get_object_or_404(Source, pk=pk) if pk else None
+        form = SourceForm(instance=instance)
     return render(request, 'monitoring/form.html', {'form': form, 'page_title': 'Настройка источника' if pk else 'Новый источник', 'page_description': 'Адрес, загрузчик и расписание проверки. Состояние загрузки доступно в журнале.', 'active': 'sources', 'back_url': reverse('monitoring:sources')})
+
 
 
 @require_POST
@@ -319,7 +332,6 @@ def import_detail(request, pk):
     indicators = {i.get('key') or i.get('code'): i.get('name') for i in preview.get('indicators', [])}
     names = dict(Indicator.objects.filter(is_active=True).values_list('code','name'))
     rows = []
-    from django.core.paginator import Paginator
     preview_page=Paginator(observations,100).get_page(request.GET.get('page'))
     for i, raw in enumerate(preview_page, preview_page.start_index()):
         row = dict(raw)
@@ -347,9 +359,9 @@ def import_detail(request, pk):
 @viewer_required
 def reports(request):
     filters = _filters(request.POST if request.method == 'POST' else request.GET)
-    rows = filtered_observations(filters)
     if request.method == 'POST':
         require_editor(request.user)
+        rows = filtered_observations(filters)
         from .services.exports import generate_report
         if not rows:
             messages.error(request, 'Для выбранных фильтров нет наблюдений. Измените срез перед выпуском отчёта.')
@@ -360,7 +372,7 @@ def reports(request):
                 return redirect('monitoring:reports')
             except (ValidationError, ValueError) as exc:
                 messages.error(request, _error_text(exc))
-    return render(request, 'monitoring/reports.html', {'active': 'reports', **_filter_context(filters), 'rows_count': len(rows), 'reports': ReportSnapshot.objects.select_related('created_by')[:60]})
+    return render(request, 'monitoring/reports.html', {'active': 'reports', **_filter_context(filters), 'rows_count': observation_queryset(filters).count(), 'reports': ReportSnapshot.objects.select_related('created_by')[:60]})
 
 
 @viewer_required
@@ -461,10 +473,12 @@ def indicator_delete(request,pk):
     _permission(request,'delete_indicator')
     indicator=get_object_or_404(Indicator,pk=pk,is_active=True)
     if request.method=='POST':
-        indicator.is_active=False;indicator.deleted_at=timezone.now();indicator.deleted_by=request.user
-        indicator.save(update_fields=['is_active','deleted_at','deleted_by'])
-        from .services.calculations import recompute_formulas
-        recompute_formulas()
+        with transaction.atomic():
+            indicator.is_active = False
+            indicator.deleted_at = timezone.now()
+            indicator.deleted_by = request.user
+            indicator.save(update_fields=['is_active', 'deleted_at', 'deleted_by'])
+            recompute_formulas({indicator.code})
         messages.success(request,'Показатель удалён из реестра.')
         return redirect(reverse('monitoring:sources')+'?tab=indicators')
     return render(request,'monitoring/indicator_confirm_delete.html',{'active':'sources','indicator':indicator,'observations_count':indicator.observations.count()})

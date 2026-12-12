@@ -68,9 +68,11 @@ def _hash(obj): return hashlib.sha256(json.dumps(obj,ensure_ascii=False,sort_key
 
 
 @transaction.atomic
-def upsert_observation(record, publication=None, user=None, method='auto'):
+def upsert_observation(record, publication=None, user=None, method='auto', *, indicator=None):
     if method in ['manual','gpt']: require_editor(user)
-    indicator=Indicator.objects.get(code=record.get('indicator_code') or record.get('indicator_key'))
+    code = record.get('indicator_code') or record.get('indicator_key')
+    if indicator is None or indicator.code != code:
+        indicator = Indicator.objects.select_related('question').get(code=code)
     if not indicator.is_active:raise ValidationError('Показатель удалён из активного реестра.')
     r=validate_record(record,indicator)
     qv=None

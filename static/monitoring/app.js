@@ -67,6 +67,28 @@
     showSourceField();
   }
 
+  const filterPanel = document.querySelector('.dashboard-filters');
+  const disclosure = filterPanel?.querySelector('.filter-disclosure');
+  if (disclosure) {
+    disclosure.hidden = false;
+    const narrow = window.matchMedia('(max-width: 600px)');
+    function expandFilters(expand) {
+      disclosure.setAttribute('aria-expanded', String(expand));
+      disclosure.querySelector('[data-filter-toggle]').textContent = expand ? 'Скрыть' : 'Открыть';
+    }
+    expandFilters(!narrow.matches);
+    narrow.addEventListener('change', () => expandFilters(!narrow.matches));
+    disclosure.addEventListener('click', () => {
+      expandFilters(disclosure.getAttribute('aria-expanded') !== 'true');
+    });
+    if ('ResizeObserver' in window) {
+      const dashboard = filterPanel.closest('.dashboard');
+      new ResizeObserver(() => {
+        dashboard.style.setProperty('--filter-height', filterPanel.offsetHeight + 'px');
+      }).observe(filterPanel);
+    }
+  }
+
   const periodMode = document.getElementById('period-mode');
   function setPeriodMode() {
     if (!periodMode) return;
@@ -869,6 +891,9 @@
 
     const filters = document.querySelector('.dashboard-filters');
     filters.action = location.pathname + activeHash;
+    document.querySelectorAll('.quality-options a').forEach((link) => {
+      link.hash = activeHash;
+    });
     const reset = filters.querySelector('.filter-reset');
     if (reset) reset.hash = activeHash;
 

@@ -1,7 +1,6 @@
 from collections import defaultdict
-from datetime import date
 from decimal import Decimal
-from django.db.models import Q,Prefetch
+from django.db.models import Q, Prefetch, FilteredRelation
 from monitoring.models import Observation,ManualCorrection,Source,Indicator,DataIssue,Methodology
 from .periods import normalize_period_filters,matches_period
 from .charts import build_chart_specs
@@ -18,9 +17,9 @@ def display_number(value):
     return whole+(','+fraction if dot else '')
 
 
-def filtered_observations(filters, section=None, *, observation_ids=None):
+def observation_queryset(filters, section=None, *, observation_ids=None):
     filters=normalize_period_filters(filters)
-    qs=Observation.objects.filter(indicator__is_active=True).select_related('indicator','current_version__publication__source','current_version__methodology','question_version','wave').prefetch_related('indicator__topics',Prefetch('corrections',queryset=ManualCorrection.objects.filter(active=True)))
+    qs = Observation.objects.filter(indicator__is_active=True, current_version__isnull=False)
     if observation_ids is not None:
         qs = qs.filter(pk__in=observation_ids)
     section=section or filters.get('section')
@@ -29,9 +28,72 @@ def filtered_observations(filters, section=None, *, observation_ids=None):
     if filters.get('territory'):qs=qs.filter(territory=filters['territory'])
     if filters.get('indicator'):qs=qs.filter(indicator__code=filters['indicator'])
     if filters.get('q'):qs=qs.filter(Q(indicator__name__icontains=filters['q'])|Q(answer__icontains=filters['q'])|Q(indicator__code__icontains=filters['q']))
-    rows=[]
-    for obs in qs.distinct():
-        if not matches_period(obs,filters):continue
+    if filters.get('_period_error'):
+        return qs.none()
+    if filters.get('period_mode') != 'all':
+        # The source label can override the dates, including mixed year/quarter labels.
+        fields = ('period_kind', 'period_start', 'period_end', 'period_label')
+        periods = qs.order_by().values('id', *fields).iterator(chunk_size=2000)
+        cache = {}
+        ids = []
+        for record in periods:
+            key = tuple(record[k] for k in fields)
+            if key not in cache:
+                cache[key] = matches_period(record, filters)
+            if cache[key]:
+                ids.append(record['id'])
+        qs = qs.filter(pk__in=ids)
+    quality = filters.get('quality')
+    if quality in QUALITY:
+        qs = with_quality(qs).filter(quality=quality)
+    return qs.order_by('indicator__code', 'period_end', 'pk')
+
+
+QUALITY = {
+    'verified': 'Проверено',
+    'pending': 'Ждут проверки',
+    'missing': 'Нет данных',
+    'conflict': 'Расхождения',
+    'na': 'Неприменимо',
+}
+
+
+def with_quality(qs):
+    from django.db.models import Case, CharField, Value, When
+    from django.db.models.functions import Coalesce
+
+    # At most one active correction per observation (one_active_correction).
+    return qs.annotate(
+        applied=FilteredRelation('corrections', condition=Q(corrections__active=True)),
+        effective_state=Coalesce('applied__data_state', 'current_version__data_state'),
+    ).annotate(
+        quality=Case(
+            When(Q(applied__conflict=True) | Q(current_version__status='conflict'), then=Value('conflict')),
+            When(effective_state='missing', then=Value('missing')),
+            When(effective_state='na', then=Value('na')),
+            default='current_version__status',
+            output_field=CharField(),
+        )
+    )
+
+
+def detailed(qs):
+    return qs.select_related(
+        'indicator', 'current_version__publication__source', 'current_version__methodology',
+        'question_version', 'wave',
+    ).prefetch_related(
+        'indicator__topics', Prefetch('corrections', queryset=ManualCorrection.objects.filter(active=True))
+    )
+
+
+def filtered_observations(filters, section=None, *, observation_ids=None):
+    qs = observation_queryset(filters, section, observation_ids=observation_ids)
+    return serialize_observations(detailed(qs))
+
+
+def serialize_observations(observations):
+    rows = []
+    for obs in observations:
         v=obs.current_version
         if not v:continue
         corrections=list(obs.corrections.all());c=corrections[0] if corrections else None
@@ -73,10 +135,64 @@ def weighted_accuracy(rows):
     return {'value':str(result),'display':display_number(result),'numerator':str(sum(Decimal(r['numerator']) for r in usable)),'denominator':str(den),'limitation':''}
 
 
-def dashboard_payload(filters,section=None):
-    filters=normalize_period_filters(filters)
-    rows=filtered_observations(filters,section)
-    charts=build_chart_specs(rows)
-    warnings=[filters['_period_error']] if filters.get('_period_error') else []
-    if section=='irfk' and not Methodology.objects.filter(approved=True,code='irfk').exists():warnings.append('Полный ИРФК не рассчитан: необходимы согласованная версия методики и полный набор компонентов.')
-    return {'rows':rows,'stats':{'indicators':len(set(r['indicator_code'] for r in rows)),'observations':len(rows),'sources':len(set(r['source_name'] for r in rows))},'charts':charts,'warnings':warnings,'accuracy':weighted_accuracy(rows),'limitation':'Возрастные срезы появятся при загрузке соответствующих групп респондентов.' if section=='sociology' and not any('возраст' in r['group'].casefold() for r in rows) else ''}
+def chart_rows(qs):
+    """Only chart dimensions and values. Do not fetch version history or topics."""
+    for obs in qs.select_related('indicator', 'current_version__publication__source').prefetch_related(
+        Prefetch('corrections', queryset=ManualCorrection.objects.filter(active=True), to_attr='active_corrections')
+    ).iterator(chunk_size=1000):
+        v = obs.current_version
+        c = next(iter(obs.active_corrections), None)
+        publication = v.publication
+        provenance = v.provenance or {}
+        yield {
+            'id': obs.pk, 'wave_id': obs.wave_id, 'version_id': v.pk, 'formula_id': provenance.get('formula_id'),
+            'indicator_code': obs.indicator.code, 'indicator_name': obs.indicator.name,
+            'section': obs.indicator.section, 'unit': v.unit, 'territory': obs.territory,
+            'period_start': obs.period_start.isoformat() if obs.period_start else None,
+            'period_end': obs.period_end.isoformat() if obs.period_end else None,
+            'period_label': obs.period_label, 'period_kind': obs.period_kind, 'group': obs.group,
+            'answer': obs.answer, 'question_version_id': obs.question_version_id,
+            'value': c.value if c else v.value, 'data_state': c.data_state if c else v.data_state,
+            'status': 'conflict' if c and c.conflict else v.status,
+            'numerator': None if c else v.numerator, 'denominator': None if c else v.denominator,
+            'source_name': publication.source.name if publication else provenance.get('label') or 'Ручная запись',
+            'source_url': provenance.get('url') or (publication.url or publication.source.url if publication else ''),
+        }
+
+
+def dashboard_payload(filters, section=None, *, page_number=None):
+    from django.core.paginator import Paginator
+    from django.db.models import Count
+    from urllib.parse import urlencode
+
+    filters = normalize_period_filters(filters)
+    unfiltered = {k: v for k, v in filters.items() if k != 'quality'}
+    base = observation_queryset(unfiltered, section)
+    quality = filters.get('quality')
+    statuses = with_quality(base)
+    totals = dict(statuses.order_by().values_list('quality').annotate(total=Count('pk')))
+    selection = statuses.filter(quality=quality) if quality in QUALITY else base
+    page = Paginator(detailed(selection), 50).get_page(page_number)
+    rows = serialize_observations(page.object_list)
+    page.object_list = rows
+    points = list(chart_rows(selection))
+    charts = clean_public_data([{k: v for k, v in chart.items() if k != 'rows'} for chart in build_chart_specs(points)])
+    choices = []
+    for key, label in [('all', 'Все записи'), *QUALITY.items()]:
+        count = totals.get(key, 0) if key != 'all' else sum(totals.values())
+        params = dict(unfiltered)
+        if key != 'all':
+            params['quality'] = key
+        if count or key == quality or key == 'all':
+            choices.append({'label': label, 'count': count, 'active': (quality or 'all') == key,
+                            'query': urlencode({k: v for k, v in params.items() if not k.startswith('_')})})
+    warnings = [filters['_period_error']] if filters.get('_period_error') else []
+    if section == 'irfk' and not Methodology.objects.filter(approved=True, code='irfk').exists():
+        warnings.append('Полный ИРФК не рассчитан: необходимы согласованная версия методики и полный набор компонентов.')
+    return {
+        'rows': rows, 'page_obj': page, 'stats': {'observations': page.paginator.count},
+        'charts': charts, 'warnings': warnings, 'accuracy': weighted_accuracy(points) if section == 'fintest' else {},
+        'quality_choices': choices, 'total_count': sum(totals.values()), 'selected_quality': QUALITY.get(quality),
+        'limitation': 'Возрастные срезы появятся при загрузке соответствующих групп респондентов.'
+        if section == 'sociology' and not any('возраст' in r['group'].casefold() for r in points) else '',
+    }

@@ -25,35 +25,29 @@
       <p class="notice notice-info dashboard-notice">{{ warning }}</p>
     {% endfor %}
 
+    {% if total_count or selected_quality %}
+      <section class="quality-summary" aria-labelledby="quality-title">
+        <h2 id="quality-title">
+          {% if filters.period_mode == 'quarter' %}
+            Готовность квартала
+          {% else %}
+            Статус данных
+          {% endif %}
+        </h2>
+        <nav class="quality-options" aria-label="Статус наблюдений">
+          {% for item in quality_choices %}
+            <a href="?{{ item.query }}"
+               {% if item.active %}aria-current="true"{% endif %}>{{ item.label }} <strong>{{ item.count }}</strong></a>
+          {% endfor %}
+        </nav>
+      </section>
+    {% endif %}
+
     <div class="dashboard-workspace-bar">
       <nav class="dashboard-view-switch" aria-label="Представление данных">
         <a href="#observation-register" data-dashboard-view>{% icon 'database' %} Реестр</a>
         <a href="#charts" data-dashboard-view>{% icon 'trend' %} Диаграммы</a>
       </nav>
-      {% if stats.observations %}
-        <dl class="dashboard-metrics" aria-label="Объём выборки">
-          <div class="dashboard-metric">
-            <dt>Показатели</dt>
-            <dd>
-              {{ stats.indicators|default:0 }}
-            </dd>
-          </div>
-          <div class="dashboard-metric">
-            <dt>Наблюдения</dt>
-            <dd>
-              {{ stats.observations|default:0 }}
-            </dd>
-          </div>
-          <div class="dashboard-metric">
-            <dt>
-              <a href="{% url 'monitoring:sources' %}">Источники {% icon 'arrow-right' %}</a>
-            </dt>
-            <dd>
-              {{ stats.sources|default:0 }}
-            </dd>
-          </div>
-        </dl>
-      {% endif %}
     </div>
 
     {% include 'monitoring/includes/dashboard_register.html' %}
