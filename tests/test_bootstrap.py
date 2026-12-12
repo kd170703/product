@@ -19,9 +19,15 @@ class BootstrapTests(TestCase):
         viewer = Group.objects.get(name="Просмотр")
         editor = Group.objects.get(name="Редактирование")
         admin = Group.objects.get(name="Администрирование")
-        view_observation = Permission.objects.get(content_type__app_label="monitoring", codename="view_observation")
-        add_observation = Permission.objects.get(content_type__app_label="monitoring", codename="add_observation")
-        change_group = Permission.objects.get(content_type__app_label="auth", codename="change_group")
+        view_observation = Permission.objects.get(
+            content_type__app_label="monitoring", codename="view_observation"
+        )
+        add_observation = Permission.objects.get(
+            content_type__app_label="monitoring", codename="add_observation"
+        )
+        change_group = Permission.objects.get(
+            content_type__app_label="auth", codename="change_group"
+        )
 
         self.assertIn(view_observation, viewer.permissions.all())
         self.assertNotIn(add_observation, viewer.permissions.all())
@@ -101,7 +107,9 @@ class BootstrapTests(TestCase):
 
     def test_ambiguous_legacy_folder_keeps_existing_sources_without_a_duplicate(self):
         for folder in ("surveys", "fintest"):
-            Source.objects.create(name=folder, adapter="folder", mapping={"folder": folder, "format": "registry"})
+            Source.objects.create(
+                name=folder, adapter="folder", mapping={"folder": folder, "format": "registry"}
+            )
 
         output = self.run_bootstrap()
 

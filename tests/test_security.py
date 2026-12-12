@@ -1,7 +1,7 @@
 """Exercise real PostgreSQL counters, OTP verification and authenticated routes."""
+
 import io
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -30,19 +30,29 @@ PASSWORD = "Correct-horse-battery-704!"
 
 
 def token_for(device):
-    return str(totp(device.bin_key, step=device.step, t0=device.t0, digits=device.digits, drift=device.drift)).zfill(device.digits)
+    return str(
+        totp(
+            device.bin_key, step=device.step, t0=device.t0, digits=device.digits, drift=device.drift
+        )
+    ).zfill(device.digits)
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
 class AuthenticationSecurityTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("secure-viewer", password=PASSWORD)
-        self.user.user_permissions.add(Permission.objects.get(codename="view_observation", content_type__app_label="monitoring"))
+        self.user.user_permissions.add(
+            Permission.objects.get(
+                codename="view_observation", content_type__app_label="monitoring"
+            )
+        )
         self.login_url = reverse("login")
         self.security_url = reverse("account_security")
 
     def login(self, **extra):
-        return self.client.post(self.login_url, {"username": self.user.username, "password": PASSWORD, **extra})
+        return self.client.post(
+            self.login_url, {"username": self.user.username, "password": PASSWORD, **extra}
+        )
 
     def enroll(self):
         return TOTPDevice.objects.create(user=self.user, name="Приложение", confirmed=True)
@@ -51,8 +61,12 @@ class AuthenticationSecurityTests(TestCase):
         self.assertEqual(self.login().status_code, 302)
         self.client.logout()
         for _ in range(settings.AXES_FAILURE_LIMIT):
-            self.client.post(self.login_url, {"username": self.user.username, "password": "incorrect"})
-        response = Client().post(self.login_url, {"username": self.user.username, "password": PASSWORD})
+            self.client.post(
+                self.login_url, {"username": self.user.username, "password": "incorrect"}
+            )
+        response = Client().post(
+            self.login_url, {"username": self.user.username, "password": PASSWORD}
+        )
         self.assertEqual(response.status_code, 429)
         self.assertIn("Retry-After", response)
         self.assertContains(response, "Вход временно ограничен", status_code=429)
@@ -60,10 +74,16 @@ class AuthenticationSecurityTests(TestCase):
         self.assertFalse(AccessLog.objects.exists())
 
     def test_failed_login_retains_only_counter_not_post_or_fingerprint(self):
-        self.client.post(self.login_url + "?private=employee-name", {
-            "username": self.user.username, "password": "secret-never-log", "otp_token": "987654",
-            "unrelated": "employee-name",
-        }, HTTP_USER_AGENT="a-very-detailed-fingerprint")
+        self.client.post(
+            self.login_url + "?private=employee-name",
+            {
+                "username": self.user.username,
+                "password": "secret-never-log",
+                "otp_token": "987654",
+                "unrelated": "employee-name",
+            },
+            HTTP_USER_AGENT="a-very-detailed-fingerprint",
+        )
         attempt = AccessAttempt.objects.get(username=self.user.username)
         self.assertEqual(attempt.post_data, "")
         self.assertEqual(attempt.get_data, "")
@@ -89,11 +109,15 @@ class AuthenticationSecurityTests(TestCase):
         self.enroll()
         recovery = StaticDevice.objects.create(user=self.user, name="Резервные коды")
         StaticToken.objects.create(device=recovery, token="12ab34cd56ef7890")
-        self.assertEqual(self.login(otp_method="recovery", otp_token="12ab34cd56ef7890").status_code, 302)
+        self.assertEqual(
+            self.login(otp_method="recovery", otp_token="12ab34cd56ef7890").status_code, 302
+        )
         self.assertEqual(self.client.session[DEVICE_ID_SESSION_KEY], recovery.persistent_id)
         self.assertFalse(recovery.token_set.exists())
         self.client.logout()
-        self.assertEqual(self.login(otp_method="recovery", otp_token="12ab34cd56ef7890").status_code, 200)
+        self.assertEqual(
+            self.login(otp_method="recovery", otp_token="12ab34cd56ef7890").status_code, 200
+        )
         self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_password_only_existing_session_cannot_bypass_via_admin_export_or_api(self):
@@ -109,25 +133,38 @@ class AuthenticationSecurityTests(TestCase):
     def test_mandatory_enrollment_blocks_application_until_confirmed(self):
         self.assertRedirects(self.login(), self.security_url, fetch_redirect_response=False)
         self.assertRedirects(self.client.get("/"), self.security_url, fetch_redirect_response=False)
-        self.assertContains(self.client.get(self.security_url), "Администратор сделал её обязательной")
-        self.assertRedirects(self.client.get("/admin/"), self.security_url, fetch_redirect_response=False)
+        self.assertContains(
+            self.client.get(self.security_url), "Администратор сделал её обязательной"
+        )
+        self.assertRedirects(
+            self.client.get("/admin/"), self.security_url, fetch_redirect_response=False
+        )
         self.assertEqual(self.client.get("/health/").status_code, 200)
 
     def test_setup_requires_password_confirmed_token_and_shows_codes_once(self):
         self.client.force_login(self.user)
         self.client.post(self.security_url, {"action": "start", "password": "wrong"})
         self.assertFalse(TOTPDevice.objects.filter(user=self.user).exists())
-        self.assertEqual(self.client.post(self.security_url, {"action": "start", "password": PASSWORD}).status_code, 302)
+        self.assertEqual(
+            self.client.post(
+                self.security_url, {"action": "start", "password": PASSWORD}
+            ).status_code,
+            302,
+        )
         device = TOTPDevice.objects.get(user=self.user, confirmed=False)
         response = self.client.get(reverse("account_security_qr"))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "image/svg+xml")
         self.assertIn("no-store", response["Cache-Control"])
-        response = self.client.post(self.security_url, {"action": "confirm", "token": token_for(device)})
+        response = self.client.post(
+            self.security_url, {"action": "confirm", "token": token_for(device)}
+        )
         self.assertEqual(response.status_code, 200)
         device.refresh_from_db()
         self.assertTrue(device.confirmed)
-        codes = list(StaticToken.objects.filter(device__user=self.user).values_list("token", flat=True))
+        codes = list(
+            StaticToken.objects.filter(device__user=self.user).values_list("token", flat=True)
+        )
         self.assertEqual(len(codes), 10)
         for code in codes:
             self.assertContains(response, code)
@@ -142,14 +179,28 @@ class AuthenticationSecurityTests(TestCase):
         recovery = StaticDevice.objects.create(user=self.user, name="Резервные коды")
         original_code = "bbaa445566778899"
         StaticToken.objects.create(device=recovery, token=original_code)
-        self.assertEqual(self.login(otp_token=token_for(device), otp_method="totp").status_code, 302)
-        self.client.post(self.security_url, {
-            "action": "regenerate", "password": "wrong", "otp_method": "recovery", "otp_token": original_code,
-        })
+        self.assertEqual(
+            self.login(otp_token=token_for(device), otp_method="totp").status_code, 302
+        )
+        self.client.post(
+            self.security_url,
+            {
+                "action": "regenerate",
+                "password": "wrong",
+                "otp_method": "recovery",
+                "otp_token": original_code,
+            },
+        )
         self.assertTrue(StaticToken.objects.filter(device=recovery, token=original_code).exists())
-        response = self.client.post(self.security_url, {
-            "action": "regenerate", "password": PASSWORD, "otp_method": "recovery", "otp_token": original_code,
-        })
+        response = self.client.post(
+            self.security_url,
+            {
+                "action": "regenerate",
+                "password": PASSWORD,
+                "otp_method": "recovery",
+                "otp_token": original_code,
+            },
+        )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Сохраните резервные коды")
         codes = list(StaticToken.objects.filter(device=recovery).values_list("token", flat=True))
@@ -180,21 +231,43 @@ class AuthenticationSecurityTests(TestCase):
     def test_security_changes_enforce_csrf(self):
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.user)
-        self.assertEqual(client.post(self.security_url, {"action": "start", "password": PASSWORD}).status_code, 403)
+        self.assertEqual(
+            client.post(self.security_url, {"action": "start", "password": PASSWORD}).status_code,
+            403,
+        )
 
     def test_server_recovery_revokes_devices_and_existing_sessions(self):
         self.enroll()
         self.client.force_login(self.user)
-        call_command("reset_two_factor", self.user.username, reason="Личность проверена администратором", stdout=io.StringIO())
+        call_command(
+            "reset_two_factor",
+            self.user.username,
+            reason="Личность проверена администратором",
+            stdout=io.StringIO(),
+        )
         self.assertFalse(TOTPDevice.objects.filter(user=self.user).exists())
-        self.assertRedirects(self.client.get("/"), "/accounts/login/?next=/", fetch_redirect_response=False)
+        self.assertRedirects(
+            self.client.get("/"), "/accounts/login/?next=/", fetch_redirect_response=False
+        )
 
     def test_old_auth_records_are_cleaned_but_active_lockout_is_kept(self):
         self.client.post(self.login_url, {"username": self.user.username, "password": "wrong"})
-        old = AccessAttempt.objects.create(username="old", ip_address="192.0.2.1", user_agent="", get_data="", post_data="", failures_since_start=5, attempt_time=timezone.now() - timedelta(days=2))
-        AccessAttempt.objects.filter(pk=old.pk).update(attempt_time=timezone.now() - timedelta(days=2))
+        old = AccessAttempt.objects.create(
+            username="old",
+            ip_address="192.0.2.1",
+            user_agent="",
+            get_data="",
+            post_data="",
+            failures_since_start=5,
+            attempt_time=timezone.now() - timedelta(days=2),
+        )
+        AccessAttempt.objects.filter(pk=old.pk).update(
+            attempt_time=timezone.now() - timedelta(days=2)
+        )
         pending = TOTPDevice.objects.create(user=self.user, name="old-setup", confirmed=False)
-        TOTPDevice.objects.filter(pk=pending.pk).update(created_at=timezone.now() - timedelta(days=2))
+        TOTPDevice.objects.filter(pk=pending.pk).update(
+            created_at=timezone.now() - timedelta(days=2)
+        )
         call_command("cleanup_auth", stdout=io.StringIO())
         self.assertFalse(AccessAttempt.objects.filter(pk=old.pk).exists())
         self.assertTrue(AccessAttempt.objects.filter(username=self.user.username).exists())
@@ -203,15 +276,34 @@ class AuthenticationSecurityTests(TestCase):
 
 class ConfigurationSecurityTests(SimpleTestCase):
     def settings_process(self, extra=None):
-        env = {key: value for key, value in os.environ.items() if key not in {"DJANGO_SECRET_KEY", "DJANGO_SECRET_KEY_FILE", "OPENAI_API_KEY", "OPENAI_API_KEY_FILE", "POSTGRES_PASSWORD_FILE"}}
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key
+            not in {
+                "DJANGO_SECRET_KEY",
+                "DJANGO_SECRET_KEY_FILE",
+                "OPENAI_API_KEY",
+                "OPENAI_API_KEY_FILE",
+                "POSTGRES_PASSWORD_FILE",
+            }
+        }
         env.update(extra or {})
-        return subprocess.run([sys.executable, "-c", "import config.settings"], cwd=settings.BASE_DIR, env=env, text=True, capture_output=True)
+        return subprocess.run(
+            [sys.executable, "-c", "import config.settings"],
+            cwd=settings.BASE_DIR,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
 
     def test_missing_or_legacy_secret_key_fails_closed(self):
         result = self.settings_process()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Не задан DJANGO_SECRET_KEY", result.stderr)
-        result = self.settings_process({"DJANGO_SECRET_KEY": "development-only-change-before-deployment"})
+        result = self.settings_process(
+            {"DJANGO_SECRET_KEY": "development-only-change-before-deployment"}
+        )
         self.assertNotEqual(result.returncode, 0)
 
     @override_settings(SECURE_SSL_REDIRECT=True)
@@ -228,8 +320,15 @@ class ConfigurationSecurityTests(SimpleTestCase):
         with tempfile.TemporaryDirectory() as root:
             secret = Path(root) / "django-key"
             secret.write_text("test-long-random-secret-value\n")
-            self.assertEqual(self.settings_process({"DJANGO_SECRET_KEY_FILE": str(secret)}).returncode, 0)
-            self.assertNotEqual(self.settings_process({"DJANGO_SECRET_KEY_FILE": str(secret) + "-missing"}).returncode, 0)
+            self.assertEqual(
+                self.settings_process({"DJANGO_SECRET_KEY_FILE": str(secret)}).returncode, 0
+            )
+            self.assertNotEqual(
+                self.settings_process(
+                    {"DJANGO_SECRET_KEY_FILE": str(secret) + "-missing"}
+                ).returncode,
+                0,
+            )
 
     @override_settings(OPENAI_ENABLED=False, OPENAI_API_KEY="present-but-not-opted-in")
     def test_external_api_is_not_called_without_explicit_opt_in(self):
@@ -240,12 +339,20 @@ class ConfigurationSecurityTests(SimpleTestCase):
 
     @override_settings(TRUST_PROXY=False)
     def test_untrusted_forwarded_address_is_ignored(self):
-        request = type("Request", (), {"META": {"REMOTE_ADDR": "192.0.2.10", "HTTP_X_FORWARDED_FOR": "198.51.100.99"}})()
+        request = type(
+            "Request",
+            (),
+            {"META": {"REMOTE_ADDR": "192.0.2.10", "HTTP_X_FORWARDED_FOR": "198.51.100.99"}},
+        )()
         self.assertEqual(client_ip(request), "192.0.2.10")
 
     @override_settings(TRUST_PROXY=True)
     def test_proxy_address_must_be_one_valid_ip_not_an_arbitrary_chain(self):
-        request = type("Request", (), {"META": {"REMOTE_ADDR": "192.0.2.10", "HTTP_X_FORWARDED_FOR": "198.51.100.99"}})()
+        request = type(
+            "Request",
+            (),
+            {"META": {"REMOTE_ADDR": "192.0.2.10", "HTTP_X_FORWARDED_FOR": "198.51.100.99"}},
+        )()
         self.assertEqual(client_ip(request), "198.51.100.99")
         request.META["HTTP_X_FORWARDED_FOR"] = "198.51.100.99, 203.0.113.5"
         self.assertEqual(client_ip(request), "192.0.2.10")

@@ -1,4 +1,5 @@
 """Server settings; secrets come from environment variables or mounted files."""
+
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -124,9 +125,7 @@ AUTHENTICATION_BACKENDS = [
 # Axes uses PostgreSQL, so counters survive container restarts and cover workers.
 AXES_HANDLER = "monitoring.axes_handler.MinimalAxesHandler"
 AXES_FAILURE_LIMIT = int(os.environ.get("DJANGO_AXES_FAILURE_LIMIT", "5"))
-AXES_COOLOFF_TIME = timedelta(
-    minutes=int(os.environ.get("DJANGO_AXES_COOLOFF_MINUTES", "30"))
-)
+AXES_COOLOFF_TIME = timedelta(minutes=int(os.environ.get("DJANGO_AXES_COOLOFF_MINUTES", "30")))
 AXES_LOCKOUT_PARAMETERS = ["username", "ip_address"]
 AXES_RESET_ON_SUCCESS = True
 AXES_RESET_COOL_OFF_ON_FAILURE_DURING_LOCKOUT = False
@@ -134,7 +133,12 @@ AXES_DISABLE_ACCESS_LOG = True
 AXES_ENABLE_ACCESS_FAILURE_LOG = False
 AXES_VERBOSE = False
 AXES_SENSITIVE_PARAMETERS = [
-    "username", "ip_address", "user_agent", "otp_token", "token", "csrfmiddlewaretoken"
+    "username",
+    "ip_address",
+    "user_agent",
+    "otp_token",
+    "token",
+    "csrfmiddlewaretoken",
 ]
 AXES_CLIENT_IP_CALLABLE = "monitoring.security.client_ip"
 AXES_LOCKOUT_TEMPLATE = "registration/locked_out.html"

@@ -1,4 +1,5 @@
 """A password and, once enrolled, one explicitly chosen TOTP/recovery device."""
+
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.signals import user_login_failed

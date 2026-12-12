@@ -52,14 +52,17 @@ class Command(BaseCommand):
     help = "Создать недостающие справочники, роли и пилотные источники."
 
     def add_arguments(self, parser):
-        parser.add_argument('--reset-roles', action='store_true', help='Восстановить стандартные права трёх групп')
+        parser.add_argument(
+            "--reset-roles", action="store_true", help="Восстановить стандартные права трёх групп"
+        )
 
     @transaction.atomic
     def handle(self, *args, **options):
         topics = {}
         for order, (slug, name) in enumerate(TOPICS, 1):
             topics[slug], _ = Topic.objects.get_or_create(
-                slug=slug, defaults={"name": name, "order": order},
+                slug=slug,
+                defaults={"name": name, "order": order},
             )
 
         permissions = Permission.objects.filter(content_type__app_label="monitoring")
@@ -67,11 +70,12 @@ class Command(BaseCommand):
         roles = {
             "Просмотр": viewing,
             "Редактирование": viewing | permissions.filter(codename__in=EDITOR_PERMISSIONS),
-            "Администрирование": permissions | Permission.objects.filter(content_type__app_label="auth"),
+            "Администрирование": permissions
+            | Permission.objects.filter(content_type__app_label="auth"),
         }
         for name, defaults in roles.items():
             group, created = Group.objects.get_or_create(name=name)
-            if options.get('reset_roles'):
+            if options.get("reset_roles"):
                 group.permissions.set(defaults)
             elif created:
                 group.permissions.add(*defaults)
@@ -140,10 +144,12 @@ class Command(BaseCommand):
         if source is not None:
             return source
         if len(legacy) > 1:
-            self.stderr.write(self.style.WARNING(
-                f'Для «{defaults["name"]}» найдено несколько подходящих источников. '
-                "Начальная настройка пропустила этот источник."
-            ))
+            self.stderr.write(
+                self.style.WARNING(
+                    f"Для «{defaults['name']}» найдено несколько подходящих источников. "
+                    "Начальная настройка пропустила этот источник."
+                )
+            )
             return None
         if legacy:
             source = legacy[0]
@@ -159,7 +165,9 @@ class Command(BaseCommand):
 
     def _legacy_sources(self, defaults, indicator_code):
         # Claim only an unassigned row, even if another web process is bootstrapping.
-        candidates = Source.objects.select_for_update().filter(bootstrap_key__isnull=True).order_by("pk")
+        candidates = (
+            Source.objects.select_for_update().filter(bootstrap_key__isnull=True).order_by("pk")
+        )
         name_match = Q(name=defaults["name"])
         if indicator_code is None:
             named = list(candidates.filter(name_match)[:2])
@@ -169,9 +177,15 @@ class Command(BaseCommand):
             return list(candidates.filter(registry_format, adapter="folder")[:2])
 
         match = name_match | Q(mapping__indicator_code=indicator_code)
-        linked_source_id = Indicator.objects.filter(code=indicator_code).values_list("source_id", flat=True).first()
+        linked_source_id = (
+            Indicator.objects.filter(code=indicator_code)
+            .values_list("source_id", flat=True)
+            .first()
+        )
         if linked_source_id is not None:
-            linked = candidates.filter(match | Q(adapter=defaults["adapter"]), pk=linked_source_id).first()
+            linked = candidates.filter(
+                match | Q(adapter=defaults["adapter"]), pk=linked_source_id
+            ).first()
             if linked is not None:
                 return [linked]
         return list(candidates.filter(match)[:2])
