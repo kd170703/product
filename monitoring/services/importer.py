@@ -76,7 +76,7 @@ def validate_preview(payload):
     return json.loads(json.dumps(payload,ensure_ascii=False,default=str))
 
 
-def create_preview(file,user,kind='registry',source=None):
+def create_preview(file,user,kind='registry',source=None, *, enqueue=False):
     require_editor(user)
     content=file.read()
     if len(content)>MAX_FILE: raise ValidationError('Размер файла превышает 25 МБ.')
@@ -87,10 +87,22 @@ def create_preview(file,user,kind='registry',source=None):
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 members=archive.infolist()
                 if len(members)>10000 or sum(x.file_size for x in members)>120*1024*1024:raise ValidationError('Слишком большой распакованный Excel. Разделите файл.')
-        except zipfile.BadZipFile:raise ValidationError('Некорректный файл XLSX.')
+        except zipfile.BadZipFile:raise ValidationError('Некорректный файл XLSX.') from None
     batch=ImportBatch(kind=kind,created_by=user,source=source,checksum=hashlib.sha256(content).hexdigest())
     batch.file.save(name,ContentFile(content),save=False)
+    if enqueue:
+        batch.status = 'parsing'
+        batch.result = {'filename': name}
     batch.save()
+    if enqueue:
+        return batch
+    return parse_batch(batch, name)
+
+
+def parse_batch(batch, name, *, paged=False):
+    from monitoring.models import ImportPreviewPage
+
+    kind, source = batch.kind, batch.source
     try:
         if kind=='registry':
             payload=parse_registry(batch.file.path)
@@ -109,7 +121,16 @@ def create_preview(file,user,kind='registry',source=None):
             from .adapters import parse_file
             payload={'observations':parse_file(batch.file.path,source.adapter,{**source.mapping,'territory':source.territory,'unit':source.unit}),'issues':[]}
         else: payload=generic_preview(batch.file.path)
-        batch.preview=validate_preview(payload);batch.save(update_fields=['preview'])
+        batch.preview = validate_preview(payload)
+        if paged:
+            records = batch.preview.pop('observations')
+            batch.preview['paged'] = True
+            ImportPreviewPage.objects.bulk_create(
+                [ImportPreviewPage(batch=batch, number=i // 100 + 1, rows=records[i:i+100])
+                 for i in range(0, len(records), 100)], batch_size=25
+            )
+        batch.status = 'preview'
+        batch.save(update_fields=['preview', 'status'])
     except Exception as exc:
         logger.exception("Import preview failed (batch=%s)", batch.pk)
         batch.status='error';batch.result={'error':str(exc)};batch.save(update_fields=['status','result'])
@@ -169,7 +190,7 @@ def confirm_batch(batch,user):
     batch=ImportBatch.objects.select_for_update().get(pk=batch.pk)
     if batch.status=='confirmed': return batch.result
     if batch.status!='preview': raise ValidationError('Этот импорт нельзя подтвердить.')
-    payload=validate_preview(batch.preview)
+    payload=validate_preview(full_preview(batch))
     if payload.get('errors'): raise ValidationError(f'Исправьте {len(payload["errors"])} ошибок до импорта.')
     source=batch.source
     if source is None:
@@ -206,3 +227,59 @@ def confirm_batch(batch,user):
     calculations=recompute_formulas(set(known))
     batch.source=source;batch.publication=publication;batch.status='confirmed';batch.confirmed_at=timezone.now();batch.result={'versions_created':created,'unchanged':unchanged,'skipped_deleted':skipped_deleted,'issues':len(payload.get('issues',[])),'calculations':calculations};batch.save()
     return batch.result
+
+
+def full_preview(batch):
+    if not batch.preview.get('paged'):
+        return batch.preview
+    data = dict(batch.preview)
+    data.pop('paged')
+    pages = batch.pages.order_by('number').values_list('rows', flat=True)
+    data['observations'] = [row for page in pages.iterator() for row in page]
+    if len(data['observations']) != data['summary']['observations']:
+        raise ValidationError('Часть записей предпросмотра недоступна. Загрузите файл заново.')
+    return data
+
+
+@transaction.atomic
+def queue_confirmation(batch, user):
+    require_editor(user)
+    current = ImportBatch.objects.select_for_update().get(pk=batch.pk)
+    if current.status in ('applying', 'confirmed'):
+        return False
+    if current.status != 'preview' or current.preview.get('errors'):
+        raise ValidationError('Подтвердить можно только проверенный файл без ошибок.')
+    current.confirmed_by = user
+    current.status = 'applying'
+    current.save(update_fields=['confirmed_by', 'status'])
+    return True
+
+
+@transaction.atomic
+def process_next_import():
+    """The row lock is the claim. A lost connection rolls the whole attempt back."""
+    batch = (ImportBatch.objects.select_for_update(skip_locked=True)
+             .filter(status__in=['parsing', 'applying']).order_by('pk').first())
+    if not batch:
+        return None
+    try:
+        with transaction.atomic():
+            if batch.status == 'parsing':
+                parse_batch(batch, batch.result['filename'], paged=True)
+            else:
+                user = batch.confirmed_by
+                if not user or not user.is_active:
+                    raise ValidationError('Учетная запись редактора недоступна.')
+                require_editor(user)
+                batch.status = 'preview'
+                batch.save(update_fields=['status'])
+                confirm_batch(batch, user)
+    except Exception as exc:
+        from django.db import OperationalError, InterfaceError
+        if isinstance(exc, (OperationalError, InterfaceError)):
+            raise
+        logger.exception('Import failed (batch=%s)', batch.pk)
+        batch.status = 'error'
+        batch.result = {'error': 'Не удалось обработать файл. Проверьте формат и права редактора.'}
+        batch.save(update_fields=['status', 'result'])
+    return batch.pk

@@ -1,5 +1,9 @@
 from django.contrib import admin
-from .models import *
+from .models import (
+    AnswerOption, DataIssue, Formula, ImportBatch, Indicator, LoadRun, ManualCorrection,
+    Methodology, Observation, ObservationVersion, Publication, Question, QuestionVersion,
+    ReportSnapshot, Source, Study, Topic, TopicAlias, Wave,
+)
 
 class ImmutableAdmin(admin.ModelAdmin):
     def has_add_permission(self,request):return False
@@ -21,8 +25,8 @@ class SourceAdmin(admin.ModelAdmin):
 class TopicAdmin(admin.ModelAdmin):list_display=['name','slug','order']
 
 @admin.register(DataIssue)
-class DataIssueAdmin(admin.ModelAdmin):
-    list_display=['code','severity','resolved'];list_filter=['severity','resolved'];search_fields=['code','description'];readonly_fields=['code','description','references','batch','indicator']
+class DataIssueAdmin(ImmutableAdmin):
+    list_display=['code','severity','resolved'];list_filter=['severity','resolved'];search_fields=['code','description']
 
 for model in [Observation,ObservationVersion,ManualCorrection,Publication,ReportSnapshot,ImportBatch,LoadRun]:admin.site.register(model,ImmutableAdmin)
 class VersionedAdmin(admin.ModelAdmin):

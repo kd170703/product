@@ -51,6 +51,9 @@ EDITOR_PERMISSIONS = [
 class Command(BaseCommand):
     help = "Создать недостающие справочники, роли и пилотные источники."
 
+    def add_arguments(self, parser):
+        parser.add_argument('--reset-roles', action='store_true', help='Восстановить стандартные права трёх групп')
+
     @transaction.atomic
     def handle(self, *args, **options):
         topics = {}
@@ -68,7 +71,9 @@ class Command(BaseCommand):
         }
         for name, defaults in roles.items():
             group, created = Group.objects.get_or_create(name=name)
-            if created:
+            if options.get('reset_roles'):
+                group.permissions.set(defaults)
+            elif created:
                 group.permissions.add(*defaults)
 
         for spec in PILOT_SOURCES:

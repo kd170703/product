@@ -52,6 +52,12 @@ services:
 
   worker:
     <<: *application
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(time.time()-os.stat('/tmp/monitoring-worker.ok').st_mtime > 960)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
     command: ["python", "manage.py", "runworker", "--interval", "15"]
     depends_on:
       db:

@@ -227,7 +227,7 @@ def validate_proposals(payload, indicators):
                 if not number.is_finite() or len(number.as_tuple().digits) > 28 or number.as_tuple().exponent < -8:
                     raise InvalidOperation
             except (InvalidOperation, TypeError):
-                raise ExtractionError(f"Предложение {index}: число должно быть десятичной строкой, до 28 цифр и 8 знаков после точки.")
+                raise ExtractionError(f"Предложение {index}: число должно быть десятичной строкой, до 28 цифр и 8 знаков после точки.") from None
         elif record["value"] is not None:
             raise ExtractionError(f"Предложение {index}: пропуск и неприменимость не могут содержать число.")
         if record["period_kind"] not in {"stock", "flow", "cumulative", "unknown"}:
@@ -242,7 +242,7 @@ def validate_proposals(payload, indicators):
                         raise ValueError
                     date.fromisoformat(value)
                 except ValueError:
-                    raise ExtractionError(f"Предложение {index}: некорректная дата {key}.")
+                    raise ExtractionError(f"Предложение {index}: некорректная дата {key}.") from None
         if record["period_start"] and record["period_end"] and record["period_start"] > record["period_end"]:
             raise ExtractionError(f"Предложение {index}: конец периода раньше начала.")
         source = record.get("source")
@@ -254,7 +254,7 @@ def validate_proposals(payload, indicators):
                 if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username:
                     raise ValueError
             except ValueError:
-                raise ExtractionError(f"Предложение {index}: некорректная ссылка на источник.")
+                raise ExtractionError(f"Предложение {index}: некорректная ссылка на источник.") from None
         if not source["evidence"].strip():
             issues.append("Нет цитаты из источника; требуется проверка по исходному документу.")
         record["issues"] = list(dict.fromkeys(issues))

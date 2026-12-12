@@ -22,14 +22,14 @@ def decimal_or_none(value):
         if abs(number) >= Decimal('1e20'): raise ValueError()
         if number.as_tuple().exponent < -8: number=number.quantize(Decimal('.00000001'))
         return number
-    except (InvalidOperation,ValueError): raise ValidationError(f'Некорректное число: {value}')
+    except (InvalidOperation,ValueError): raise ValidationError(f'Некорректное число: {value}') from None
 
 
 def parse_date(value):
     if not value: return None
     if isinstance(value,date): return value
     try: return date.fromisoformat(str(value)[:10])
-    except ValueError: raise ValidationError(f'Некорректная дата: {value}. Нужен YYYY-MM-DD.')
+    except ValueError: raise ValidationError(f'Некорректная дата: {value}. Нужен YYYY-MM-DD.') from None
 
 
 def validate_record(record, indicator=None):
@@ -38,7 +38,7 @@ def validate_record(record, indicator=None):
     if not code: raise ValidationError('Не указан код показателя.')
     if indicator is None:
         try: indicator=Indicator.objects.get(code=code)
-        except Indicator.DoesNotExist: raise ValidationError(f'Неизвестный показатель: {code}')
+        except Indicator.DoesNotExist: raise ValidationError(f'Неизвестный показатель: {code}') from None
     r['indicator_code']=code
     r['value']=decimal_or_none(r.get('value'))
     r['data_state']=r.get('data_state') or ('missing' if r['value'] is None else 'value')

@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.models import Count
 from .services.workers import next_due
 from .services.calculations import recompute_formulas
-from .services.observations import review_observation
+from .observation_actions import process_action
 from django.http import JsonResponse, UnreadablePostError
 from .services.periods import normalize_period_filters, classify_period, period_label_for_filters
 from .services.presentation import clean_public_data,clean_public_text
@@ -21,8 +21,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 from .models import (Indicator, Observation, Source, Topic, TopicAlias, ImportBatch, LoadRun, DataIssue, ReportSnapshot, SECTIONS)
-from .forms import (IndicatorForm, ObservationForm, SourceForm, CorrectionForm, ResolutionForm, ImportForm, TopicForm, TopicAliasForm, GptForm)
-from .services.observations import require_editor, upsert_observation, apply_correction, resolve_correction
+from .forms import (IndicatorForm, ObservationForm, SourceForm, ImportForm, TopicForm, TopicAliasForm, GptForm)
+from .services.observations import require_editor, upsert_observation
 from .services.selectors import filtered_observations, dashboard_payload, observation_queryset, QUALITY
 
 def viewer_required(view):
@@ -114,44 +114,10 @@ def observation_detail(request, pk):
     obs = get_object_or_404(Observation.objects.select_related('indicator', 'current_version__publication__source', 'question_version', 'wave__study'), pk=pk,indicator__is_active=True)
     if request.method == 'POST':
         require_editor(request.user)
-    correction_form = CorrectionForm(auto_id="correction_%s")
-    resolution_form = ResolutionForm(auto_id="resolution_%s")
     active_correction = obs.corrections.filter(active=True).select_related('created_by', 'based_on').first()
-    if request.method == 'POST':
-        action = request.POST.get('action')
-        if action == 'correct':
-            correction_form = CorrectionForm(request.POST, auto_id="correction_%s")
-            if correction_form.is_valid():
-                try:
-                    with transaction.atomic():
-                        apply_correction(obs, correction_form.cleaned_data['value'], correction_form.cleaned_data['data_state'], correction_form.cleaned_data['reason'], request.user)
-                        recompute_formulas({obs.indicator.code})
-                    messages.success(request, 'Ручная поправка сохранена отдельно от исходного значения.')
-                    return redirect('monitoring:observation_detail', pk=pk)
-                except ValidationError as exc:
-                    correction_form.add_error(None, _error_text(exc))
-        elif action == 'resolve' and active_correction:
-            resolution_form = ResolutionForm(request.POST, auto_id="resolution_%s")
-            if resolution_form.is_valid():
-                try:
-                    with transaction.atomic():
-                        resolve_correction(active_correction, resolution_form.cleaned_data['choice'], resolution_form.cleaned_data['reason'], request.user)
-                        recompute_formulas({obs.indicator.code})
-                    messages.success(request, 'Выбор применяемого значения зафиксирован в истории.')
-                    return redirect('monitoring:observation_detail', pk=pk)
-                except ValidationError as exc:
-                    resolution_form.add_error(None, _error_text(exc))
-        elif action == 'review':
-            try:
-                with transaction.atomic():
-                    review_observation(obs, request.POST.get('reason', '').strip(), request.user)
-                    recompute_formulas({obs.indicator.code})
-                messages.success(request, 'Проверка сохранена новой версией наблюдения.')
-                return redirect('monitoring:observation_detail', pk=pk)
-            except ValidationError as exc:
-                messages.error(request, _error_text(exc))
-        else:
-            messages.error(request, 'Неизвестное действие с наблюдением.')
+    success, correction_form, resolution_form = process_action(request, obs, active_correction)
+    if success:
+        return redirect('monitoring:observation_detail', pk=pk)
     rows = filtered_observations({}, observation_ids=[obs.pk])
     row = next((r for r in rows if r['id'] == obs.pk), None)
     return render(request, 'monitoring/observation_detail.html', {'active': obs.indicator.section, 'observation': obs, 'row': row, 'versions': obs.versions.select_related('created_by', 'publication__source', 'methodology'), 'corrections': obs.corrections.select_related('created_by', 'resolved_by', 'based_on').order_by('-created_at'), 'active_correction': active_correction, 'correction_form': correction_form, 'resolution_form': resolution_form, 'provenance_text': json.dumps(clean_public_data(obs.current_version.provenance),ensure_ascii=False,indent=2) if obs.current_version else ''})
@@ -191,7 +157,7 @@ def indicator_edit(request, pk=None):
         form.fields['code'].disabled = True
         form.fields['code'].help_text = 'Код показателя с наблюдениями сохраняется постоянным.'
     if request.method == 'POST' and form.is_valid():
-        indicator = form.save()
+        form.save()
         messages.success(request, 'Паспорт показателя сохранён.')
         return redirect(reverse('monitoring:sources') + '?tab=indicators')
     return render(request, 'monitoring/form.html', {'form': form, 'page_title': 'Паспорт показателя' if pk else 'Новый показатель', 'page_description': 'Определение, единицы и тематические связи хранятся отдельно от значений.', 'active': 'sources', 'back_url': reverse('monitoring:sources') + '?tab=indicators'})
@@ -202,7 +168,7 @@ def sources(request):
     tab = request.GET.get('tab', 'sources')
     if tab not in ['sources', 'indicators', 'topics', 'issues', 'logs']:
         tab = 'sources'
-    issue_qs=DataIssue.objects.select_related('indicator','batch').order_by('resolved','-pk')
+    issue_qs=DataIssue.objects.select_related('indicator','batch','resolved_by').order_by('resolved','-pk')
     severity=request.GET.get('severity','')
     if severity in ['info','warning','error']:issue_qs=issue_qs.filter(severity=severity)
     issue_page=Paginator(issue_qs,50).get_page(request.GET.get('page'))
@@ -246,7 +212,7 @@ def enqueue_source(request, pk):
     from .services.workers import enqueue_source as enqueue
     source = get_object_or_404(Source, pk=pk)
     try:
-        run = enqueue(source, user=request.user)
+        enqueue(source, user=request.user)
         messages.success(request, 'Проверка добавлена в очередь. Результат появится в журнале обновлений.')
     except ValidationError as exc:
         messages.error(request, _error_text(exc))
@@ -279,15 +245,21 @@ def alias_create(request):
 
 @require_POST
 @editor_required
+@transaction.atomic
 def resolve_issue(request, pk):
-    issue = get_object_or_404(DataIssue, pk=pk)
+    issue = get_object_or_404(DataIssue.objects.select_for_update(), pk=pk)
+    if issue.resolved:
+        messages.info(request, 'Решение уже сохранено.')
+        return redirect(reverse('monitoring:sources') + '?tab=issues')
     reason = request.POST.get('resolution', '').strip()
     if not reason:
         messages.error(request, 'Для закрытия вопроса необходимо обоснование.')
     else:
         issue.resolved = True
-        issue.resolution = f'{request.user.username}, {timezone.localtime().isoformat()}: {reason}'
-        issue.save(update_fields=['resolved', 'resolution'])
+        issue.resolution = reason
+        issue.resolved_by = request.user
+        issue.resolved_at = timezone.now()
+        issue.save(update_fields=['resolved', 'resolution', 'resolved_by', 'resolved_at'])
         messages.success(request, 'Решение по вопросу проверки сохранено. Значения наблюдений не изменены.')
     return redirect(reverse('monitoring:sources') + '?tab=issues')
 
@@ -301,11 +273,11 @@ def imports(request):
             from .services.importer import create_preview
             try:
                 kind = form.cleaned_data['kind']
-                batch = create_preview(form.cleaned_data['file'], request.user, kind='registry' if kind == 'registry' else 'generic', source=form.cleaned_data['source'] if kind == 'source' else None)
+                batch = create_preview(form.cleaned_data['file'], request.user, enqueue=True, kind='registry' if kind == 'registry' else 'generic', source=form.cleaned_data['source'] if kind == 'source' else None)
                 return redirect('monitoring:import_detail', pk=batch.pk)
             except ValidationError as exc:
                 form.add_error(None, _error_text(exc))
-    return render(request, 'monitoring/imports.html', {'active': 'imports', 'form': form, 'batches': ImportBatch.objects.select_related('source', 'created_by')[:60]})
+    return render(request, 'monitoring/imports.html', {'active': 'imports', 'form': form, 'batches': ImportBatch.objects.select_related('source', 'created_by').defer('preview')[:60]})
 
 
 @viewer_required
@@ -314,10 +286,10 @@ def import_detail(request, pk):
     if request.method == 'POST':
         require_editor(request.user)
         if request.POST.get('action') == 'confirm':
-            from .services.importer import confirm_batch
+            from .services.importer import queue_confirmation
             try:
-                result = confirm_batch(batch, request.user)
-                messages.success(request, f'Импорт завершён. Создано версий: {result.get("versions_created", 0)}; без изменений: {result.get("unchanged", 0)}.')
+                if queue_confirmation(batch, request.user):
+                    messages.success(request, 'Импорт поставлен в очередь. Результат появится на этой странице.')
                 return redirect('monitoring:import_detail', pk=pk)
             except ValidationError as exc:
                 messages.error(request, _error_text(exc))
@@ -332,7 +304,13 @@ def import_detail(request, pk):
     indicators = {i.get('key') or i.get('code'): i.get('name') for i in preview.get('indicators', [])}
     names = dict(Indicator.objects.filter(is_active=True).values_list('code','name'))
     rows = []
-    preview_page=Paginator(observations,100).get_page(request.GET.get('page'))
+    count = preview.get('summary', {}).get('observations', 0) if preview.get('paged') else len(observations)
+    preview_page = Paginator(range(count), 100).get_page(request.GET.get('page'))
+    if preview.get('paged'):
+        page_data = batch.pages.filter(number=preview_page.number).values_list('rows', flat=True).first()
+        preview_page.object_list = clean_public_data(page_data or [])
+    else:
+        preview_page.object_list = observations[preview_page.start_index()-1:preview_page.end_index()] if count else []
     for i, raw in enumerate(preview_page, preview_page.start_index()):
         row = dict(raw)
         code = row.get('indicator_code') or row.get('indicator_key')
@@ -353,7 +331,7 @@ def import_detail(request, pk):
             for issue in (row.get('issues') or [])
         ]
         rows.append(row)
-    return render(request, 'monitoring/import_detail.html', {'active': 'gpt' if batch.kind == 'gpt' else 'imports', 'batch': batch, 'preview': preview, 'preview_rows': rows, 'observations_count': len(observations), 'preview_page':preview_page, 'rows_limited':False, 'issue_total':len(issues), 'issues': issues[:100], 'errors': preview.get('errors', [])})
+    return render(request, 'monitoring/import_detail.html', {'active': 'gpt' if batch.kind == 'gpt' else 'imports', 'batch': batch, 'preview': preview, 'preview_rows': rows, 'observations_count': count, 'preview_page':preview_page, 'rows_limited':False, 'issue_total':len(issues), 'issues': issues[:100], 'errors': preview.get('errors', [])})
 
 
 @viewer_required
@@ -367,7 +345,7 @@ def reports(request):
             messages.error(request, 'Для выбранных фильтров нет наблюдений. Измените срез перед выпуском отчёта.')
         else:
             try:
-                snapshot = generate_report(rows, filters, author=request.user)
+                generate_report(rows, filters, author=request.user)
                 messages.success(request, 'Версия отчёта сохранена. Word и Excel содержат зафиксированный срез данных.')
                 return redirect('monitoring:reports')
             except (ValidationError, ValueError) as exc:

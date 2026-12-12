@@ -219,7 +219,7 @@ class ConfigurationSecurityTests(SimpleTestCase):
         client = Client()
         # This endpoint remains database-aware and is the only HTTP exception.
         # SimpleTestCase cannot query DB, so only verify middleware routing here.
-        with patch("config.urls.connection") as connection:
+        with patch("config.urls.connection"):
             response = client.get("/health/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(client.get("/accounts/login/").status_code, 301)

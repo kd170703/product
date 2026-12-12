@@ -15,7 +15,8 @@ def download(request,kind,pk,fmt):
     elif kind=='batch':
         batch=get_object_or_404(ImportBatch,pk=pk)
         if fmt=='preview':
-            response=JsonResponse(clean_public_data(batch.preview),json_dumps_params={'ensure_ascii':False,'indent':2})
+            from monitoring.services.importer import full_preview
+            response=JsonResponse(clean_public_data(full_preview(batch)),json_dumps_params={'ensure_ascii':False,'indent':2})
             response['Content-Disposition']=f'attachment; filename="import-preview-{batch.pk}.json"'
             return response
         field=batch.file

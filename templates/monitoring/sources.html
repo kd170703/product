@@ -310,7 +310,10 @@
                 </details>
               {% endif %}
               {% if issue.resolved %}
-                <div class="help-text">{{ issue.resolution }}</div>
+                <div class="help-text">
+                  {% if issue.resolved_by %}{{ issue.resolved_by.username }} · {{ issue.resolved_at|date:'d.m.Y H:i' }} ·{% endif %}
+                  {{ issue.resolution }}
+                </div>
               {% elif can_edit %}
                 <form class="inline-form"
                       method="post"

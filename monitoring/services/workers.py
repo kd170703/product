@@ -1,5 +1,5 @@
 """Отдельный worker: очередь PostgreSQL, monthly scheduler, leases и advisory lock."""
-import calendar,hashlib,json,traceback
+import calendar,hashlib,logging
 from datetime import datetime,timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -11,9 +11,12 @@ from django.db.models import Q
 from django.utils import timezone
 from monitoring.models import Source,LoadRun,Publication,ImportBatch,DataIssue,Indicator
 from .adapters import discover,fetch_url,parse_file,AdapterError
-from .importer import register_definitions,validate_preview
+from .importer import register_definitions,validate_preview,indicator_map,process_next_import
 from .observations import upsert_observation,validate_record,parse_date
 from .calculations import recompute_formulas
+
+
+logger = logging.getLogger(__name__)
 
 
 def next_due(source,after=None):
@@ -66,7 +69,24 @@ def claim_run():
     now=timezone.now()
     # A crashed worker's database lock is released; stale leases are retryable.
     for stale in LoadRun.objects.select_for_update(skip_locked=True).filter(status='running',lease_until__lt=now):
-        stale.status='retry' if stale.attempts<3 else 'error';stale.next_attempt_at=now;stale.log+='\nИстёк срок исполнения. Задание возвращено в очередь.';stale.save()
+        # A long import holding the session lock still owns the job.
+        if connection.vendor == 'postgresql':
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT pg_try_advisory_xact_lock(%s,%s)', [170703, stale.source_id])
+                if not cursor.fetchone()[0]:
+                    continue
+        stale.next_attempt_at = now
+        stale.lease_until = None
+        if stale.attempts < 3:
+            stale.status = 'retry'
+            stale.log += '\nИстёк срок исполнения. Задание возвращено в очередь.'
+        else:
+            stale.status = 'error'
+            stale.finished_at = now
+            message = 'Истёк срок исполнения. Попытки исчерпаны.'
+            stale.log += '\n' + message
+            Source.objects.filter(pk=stale.source_id).update(status='error', last_error=message, last_checked=now)
+        stale.save()
     run=LoadRun.objects.select_for_update(skip_locked=True).filter(status__in=['queued','retry'],next_attempt_at__lte=now).order_by('created_at').first()
     if run:
         run.status='running';run.attempts+=1;run.started_at=now;run.lease_until=now+timedelta(minutes=15);run.save()
@@ -91,15 +111,16 @@ def apply_payload(payload,publication):
     if payload.get('errors'):raise AdapterError(f'Проверка данных: {payload["errors"][:5]}')
     waves,qvs=register_definitions(payload,publication.source)
     by_issue={i.get('key'):i for i in payload.get('issues',[]) if isinstance(i,dict)}
+    known = indicator_map(payload, active=True)
     count=unchanged=0
     for raw in payload['observations']:
         r=dict(raw);r['indicator_code']=r.get('indicator_code') or r.get('indicator_key')
-        if not Indicator.objects.filter(code=r['indicator_code'],is_active=True).exists():continue
+        if r['indicator_code'] not in known:continue
         r['unit']=r.get('unit') or 'Не уточнено'
         r['issues']=[by_issue[x].get('message',x) if isinstance(x,str) and x in by_issue else str(x) for x in r.get('issues',[])]
         if r.get('question_key') in qvs:r['question_version_id']=qvs[r['question_key']].pk
         if r.get('study_key') in waves:r['wave_id']=waves[r['study_key']].pk
-        _,changed=upsert_observation(r,publication=publication,method='auto');count+=int(changed);unchanged+=int(not changed)
+        _,changed=upsert_observation(r,publication=publication,method='auto', indicator=known[r['indicator_code']]);count+=int(changed);unchanged+=int(not changed)
     return {'versions_created':count,'unchanged':unchanged}
 
 
@@ -127,7 +148,22 @@ def execute_run(run):
     with connection.cursor() as cursor:
         cursor.execute('SELECT pg_try_advisory_lock(%s,%s)',[170703,source.pk]);locked=cursor.fetchone()[0]
     if not locked:
-        run.status='retry';run.next_attempt_at=timezone.now()+timedelta(seconds=30);run.log+='\nИсточник уже обрабатывается другим процессом.';run.save();return run
+        LoadRun.objects.filter(pk=run.pk, status='running', attempts=run.attempts).update(
+            status='retry', log=run.log+'\nИсточник уже обрабатывается другим процессом.', lease_until=None, next_attempt_at=timezone.now()+timedelta(seconds=30))
+        run.refresh_from_db()
+        return run
+    try:
+        # A previous attempt can resume after the claim was reassigned.
+        if not LoadRun.objects.filter(pk=run.pk, status='running', attempts=run.attempts).exists():
+            run.refresh_from_db()
+            return run
+        return _execute_locked(run, source)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_unlock(%s,%s)', [170703,source.pk])
+
+
+def _execute_locked(run, source):
     log=[];result={'versions_created':0,'unchanged':0,'files_checked':0,'publications_created':0}
     try:
         config={**source.mapping,'territory':source.territory,'unit':source.unit}
@@ -151,30 +187,41 @@ def execute_run(run):
                     yield pub,{'observations':records,'issues':[]}
             items=online_items()
         for pub,payload in items:
-            applied=apply_payload(payload,pub)
-            pub.metadata={**pub.metadata,'applied':True,'result':applied};pub.save(update_fields=['metadata'])
+            run.lease_until = timezone.now() + timedelta(minutes=15)
+            run.save(update_fields=['lease_until'])
+            with transaction.atomic():
+                applied=apply_payload(payload,pub)
+                touched = {r.get('indicator_code') or r.get('indicator_key') for r in payload['observations']}
+                result['calculations'] = recompute_formulas(touched)
+                pub.metadata={**pub.metadata,'applied':True,'result':applied};pub.save(update_fields=['metadata'])
             result['versions_created']+=applied['versions_created'];result['unchanged']+=applied['unchanged']
             if pub.published_at and (not source.last_publication_date or pub.published_at>source.last_publication_date):source.last_publication_date=pub.published_at
             log.append(f'{pub.title}: новых версий {applied["versions_created"]}, без изменений {applied["unchanged"]}. SHA256 {pub.checksum}')
-        result['calculations']=recompute_formulas()
+        result.setdefault('calculations', {'versions_created': 0, 'limitations': []})
         run.status='success';run.finished_at=timezone.now()
         source.last_success=run.finished_at;source.status='success';source.last_error=''
     except Exception as exc:
-        message=str(exc)
+        logger.exception('Source processing failed (run=%s source=%s)', run.pk, source.pk)
+        message = str(exc) if isinstance(exc, (AdapterError, ValidationError, ValueError)) else 'Не удалось обработать источник.'
         log.append(message)
         run.status='retry' if run.attempts<3 else 'error'
         run.next_attempt_at=timezone.now()+timedelta(seconds=min(300,30*2**(run.attempts-1)))
         if run.status=='error':run.finished_at=timezone.now()
         source.status='error';source.last_error=message
     finally:
-        source.last_checked=timezone.now();source.save(update_fields=['last_checked','last_success','last_publication_date','status','last_error'])
-        run.result=result;run.log+='\n'.join(log)+'\n';run.lease_until=None;run.save()
-        with connection.cursor() as cursor:cursor.execute('SELECT pg_advisory_unlock(%s,%s)',[170703,source.pk])
+        with transaction.atomic():
+            source.last_checked=timezone.now()
+            source.save(update_fields=['last_checked','last_success','last_publication_date','status','last_error'])
+            run.result=result
+            run.log+='\n'.join(log)+'\n'
+            run.lease_until=None
+            run.save()
     return run
 
 
 def worker_tick():
+    batch_id = process_next_import()
     scheduled=schedule_due()
     run=claim_run()
     if run:execute_run(run)
-    return {'scheduled':scheduled,'run':run.pk if run else None}
+    return {'scheduled':scheduled,'run':run.pk if run else None, 'batch':batch_id}

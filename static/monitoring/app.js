@@ -46,6 +46,26 @@
     });
   });
 
+  if (document.querySelector('[data-import-pending]')) {
+    const refresh = window.setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const response = await fetch(location.href, { cache: 'no-store' });
+        if (!response.ok || response.redirected) {
+          window.clearInterval(refresh);
+          return;
+        }
+        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        if (!doc.querySelector('[data-import-pending]')) {
+          window.clearInterval(refresh);
+          location.reload();
+        }
+      } catch {
+        // The next poll and the manual refresh link remain available.
+      }
+    }, 5000);
+  }
+
   const importForm = document.querySelector('.import-upload-form');
   if (importForm) {
     const file = importForm.querySelector('input[type="file"]');

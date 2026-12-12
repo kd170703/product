@@ -144,7 +144,7 @@
                       {% elif batch.status == 'error' %}
                         {{ batch.result.error|truncatechars:120 }}
                       {% else %}
-                        Записей: {{ batch.preview.summary.observations|default:0 }}
+                        {{ batch.get_status_display }}
                       {% endif %}
                     </div>
                   </td>

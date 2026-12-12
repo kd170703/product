@@ -17,7 +17,7 @@ def icon(name, class_name=''):
     """Render a decorative SVG; the adjacent label names the action."""
     if name not in ICONS:
         name = 'info'
-    url = static('monitoring/icons.svg') + '?v=20261110-a11y#' + name
+    url = static('monitoring/icons.svg') + '#' + name
     classes = 'icon' + (' ' + str(class_name) if class_name else '')
     return format_html(
         '<svg class="{}" viewBox="0 0 24 24" aria-hidden="true" '

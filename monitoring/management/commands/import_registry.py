@@ -13,7 +13,7 @@ class Command(BaseCommand):
         p.add_argument('file');p.add_argument('--username',required=True);p.add_argument('--preview-only',action='store_true');p.add_argument('--audit')
     def handle(self,*args,**o):
         try:user=get_user_model().objects.get(username=o['username'])
-        except get_user_model().DoesNotExist:raise CommandError('Пользователь не найден. Создайте редактора или superuser.')
+        except get_user_model().DoesNotExist:raise CommandError('Пользователь не найден. Создайте редактора или superuser.') from None
         with Path(o['file']).open('rb') as f:batch=create_preview(File(f,name=Path(o['file']).name),user)
         self.stdout.write(json.dumps({'batch_id':batch.pk,'summary':batch.preview.get('summary'),'errors':batch.preview.get('errors',[])[:10]},ensure_ascii=False))
         if not o['preview_only']:self.stdout.write(json.dumps(confirm_batch(batch,user),ensure_ascii=False))

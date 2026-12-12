@@ -78,7 +78,16 @@
           <h2 id="import-decision-title">Внесение в реестр</h2>
           <span class="badge badge-{% if batch.status == 'confirmed' %}success{% elif batch.status == 'error' %}error{% else %}warning{% endif %}">{{ batch.get_status_display }}</span>
         </div>
-        {% if batch.status == 'preview' %}
+        {% if batch.status == 'parsing' or batch.status == 'applying' %}
+          <p role="status" data-import-pending>
+            {% if batch.status == 'parsing' %}
+              Готовим данные для проверки. Запись в реестр начнётся только после подтверждения.
+            {% else %}
+              Записываем проверенные данные в реестр.
+            {% endif %}
+          </p>
+          <a class="button button-secondary" href="{{ request.path }}">Обновить статус</a>
+        {% elif batch.status == 'preview' %}
           <p>
             {% if errors %}
               Исправьте ошибки в файле и загрузите его повторно.
