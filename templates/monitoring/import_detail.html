@@ -102,7 +102,7 @@
             {% for issue in issues|slice:':50' %}
               <li>
                 {% if issue.message %}
-                  <span class="code-inline">{{ issue.key|default:issue.code }}</span> {{ issue.message }}
+                  <span class="code-inline">{% firstof issue.key issue.code %}</span> {{ issue.message }}
                   {% if issue.source %}<div class="cell-meta">{{ issue.source }}</div>{% endif %}
                 {% else %}
                   {{ issue }}
@@ -147,7 +147,7 @@
                 <strong>{{ row.indicator_name }}</strong>
                 {% if row.answer %}<div class="cell-meta">{{ row.answer }}</div>{% endif %}
                 {% if row.group %}<div class="cell-meta">{{ row.group }}</div>{% endif %}
-                <div class="cell-meta">{{ row.indicator_code|default:row.indicator_key }}</div>
+                <div class="cell-meta">{% firstof row.indicator_code row.indicator_key %}</div>
               </td>
               <td class="number-cell">
                 {% if row.data_state == 'na' %}
