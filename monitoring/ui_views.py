@@ -12,6 +12,7 @@ from django.db import transaction
 from .services.workers import next_due
 from .services.calculations import recompute_formulas
 from .observation_actions import process_action
+from .permissions import require_source_files
 from django.http import JsonResponse, UnreadablePostError
 from .services.periods import normalize_period_filters, period_label_for_filters
 from .services.presentation import clean_public_data, clean_public_text
@@ -474,6 +475,7 @@ def imports(request):
     form = ImportForm(request.POST or None, request.FILES or None)
     if request.method == "POST":
         require_editor(request.user)
+        require_source_files(request.user)
         if form.is_valid():
             from .services.importer import create_preview
 
@@ -504,6 +506,7 @@ def imports(request):
 
 @viewer_required
 def import_detail(request, pk):
+    require_source_files(request.user)
     batch = get_object_or_404(
         ImportBatch.objects.select_related("source", "created_by", "publication"), pk=pk
     )
@@ -653,6 +656,7 @@ def gpt(request):
     form = GptForm(request.POST or None, request.FILES or None)
     if request.method == "POST":
         require_editor(request.user)
+        require_source_files(request.user)
         if not configured:
             form.add_error(
                 None,

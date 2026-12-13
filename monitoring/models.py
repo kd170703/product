@@ -556,6 +556,9 @@ class ImportBatch(models.Model):
         ordering = ["-created_at"]
         verbose_name = "Импорт"
         verbose_name_plural = "Импорты"
+        permissions = [
+            ("download_source_files", "Просмотр строк импорта и скачивание исходных файлов"),
+        ]
 
     def __str__(self):
         return f"Импорт № {self.pk} · {self.get_status_display()}"

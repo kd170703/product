@@ -119,7 +119,9 @@
               <a class="text-button"
                  href="{% url 'monitoring:source_update' source.pk %}">Настроить</a>
             {% endif %}
-            <a class="text-button" href="{% url 'monitoring:imports' %}">Импорт файла</a>
+            {% if can_import %}
+              <a class="text-button" href="{% url 'monitoring:imports' %}">Импорт файла</a>
+            {% endif %}
           </div>
         </section>
       {% empty %}

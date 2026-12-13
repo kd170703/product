@@ -87,7 +87,7 @@
               {{ row.source_name|default:'Источник не указан' }}
             {% endif %}
           </p>
-          {% if row.publication_id %}
+          {% if can_access_source_files and row.publication_id %}
             <a class="button button-secondary button-small"
                href="{% url 'monitoring:download' 'publication' row.publication_id 'original' %}">{% icon 'download' %} Исходная публикация</a>
           {% endif %}
@@ -128,8 +128,10 @@
             {% endif %}
           </dl>
         {% endif %}
-        {% firstof row.provenance.detail row.provenance.text as source_note %}
-        {% if source_note %}<p class="observation-source-note">{{ source_note }}</p>{% endif %}
+        {% if can_access_source_files %}
+          {% firstof row.provenance.detail row.provenance.text as source_note %}
+          {% if source_note %}<p class="observation-source-note">{{ source_note }}</p>{% endif %}
+        {% endif %}
         {% if row.issues %}
           <ul class="issue-list observation-source-issues">
             {% for issue in row.issues %}<li>{{ issue }}</li>{% endfor %}
@@ -139,10 +141,12 @@
             Дополнительных замечаний к этой версии не сохранено.
           </p>
         {% endif %}
-        <details class="observation-source-details">
-          <summary>Реквизиты исходной записи</summary>
-          <pre class="provenance">{{ provenance_text }}</pre>
-        </details>
+        {% if can_access_source_files %}
+          <details class="observation-source-details">
+            <summary>Реквизиты исходной записи</summary>
+            <pre class="provenance">{{ provenance_text }}</pre>
+          </details>
+        {% endif %}
       </section>
     </div>
     <details class="panel observation-facts">
@@ -367,7 +371,7 @@
                   <div>
                     {{ version.publication.source.name|default:'Ручная запись' }}
                     <div class="cell-meta">{{ version.reason }}</div>
-                    {% if version.publication %}
+                    {% if can_access_source_files and version.publication %}
                       <a class="cell-meta"
                          href="{% url 'monitoring:download' 'publication' version.publication_id 'original' %}">Исходный файл {% icon 'external' %}</a>
                     {% endif %}

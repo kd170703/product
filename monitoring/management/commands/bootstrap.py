@@ -39,6 +39,7 @@ EDITOR_PERMISSIONS = [
     "add_source",
     "change_source",
     "add_importbatch",
+    "download_source_files",
     "add_reportsnapshot",
     "add_manualcorrection",
     "add_topic",

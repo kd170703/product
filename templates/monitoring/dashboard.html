@@ -7,7 +7,7 @@
     <header class="page-heading dashboard-heading">
       <h1>{{ page_title }}</h1>
       <div class="heading-actions">
-        {% if can_edit and stats.observations %}
+        {% if can_import and stats.observations %}
           <a class="text-button dashboard-import"
              href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импорт данных</a>
         {% endif %}

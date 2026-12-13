@@ -3,6 +3,7 @@ from django.http import FileResponse, Http404, JsonResponse
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404
 from monitoring.models import Publication, ImportBatch, ReportSnapshot
+from monitoring.permissions import require_source_files
 from monitoring.services.presentation import clean_public_data
 
 
@@ -14,8 +15,10 @@ def download(request, kind, pk, fmt):
         obj = get_object_or_404(ReportSnapshot, pk=pk)
         field = obj.docx_file if fmt == "docx" else obj.xlsx_file if fmt == "xlsx" else None
     elif kind == "publication":
+        require_source_files(request.user)
         field = get_object_or_404(Publication, pk=pk).file
     elif kind == "batch":
+        require_source_files(request.user)
         batch = get_object_or_404(ImportBatch, pk=pk)
         if fmt == "preview":
             from monitoring.services.importer import full_preview

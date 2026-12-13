@@ -10,14 +10,14 @@
   <div class="import-workspace">
     <header class="import-heading">
       <h1>Импорт данных</h1>
-      {% if can_edit %}
+      {% if can_import %}
         <p>Загрузите исходный реестр или выгрузку источника и проверьте записи перед добавлением.</p>
       {% else %}
-        <p>Загрузка файлов и подтверждение импорта доступны редакторам.</p>
+        <p>Для загрузки и подтверждения импорта нужны права редактора и доступ к исходным файлам.</p>
       {% endif %}
     </header>
 
-    {% if can_edit %}
+    {% if can_import %}
       <div class="import-start-grid">
         <section class="panel import-surface" aria-labelledby="new-import-title">
           <div class="import-card-heading">
@@ -104,26 +104,33 @@
                 <th scope="col" role="columnheader">Состояние</th>
                 <th scope="col" role="columnheader">Дата и сотрудник</th>
                 <th scope="col" role="columnheader">Результат</th>
-                <th scope="col" role="columnheader">
-                  <span class="sr-only">Открыть импорт</span>
-                </th>
+                {% if can_access_source_files %}
+                  <th scope="col" role="columnheader">
+                    <span class="sr-only">Открыть импорт</span>
+                  </th>
+                {% endif %}
               </tr>
             </thead>
             <tbody role="rowgroup">
               {% for batch in batches %}
                 <tr role="row">
                   <td role="cell" class="import-cell-title">
-                    <a class="indicator-link"
-                       href="{% url 'monitoring:import_detail' batch.pk %}">
-                      {% if batch.source %}
-                        {{ batch.source.name }}
-                      {% elif batch.kind == 'gpt' %}
-                        Предложения GPT
-                      {% else %}
-                        Импорт № {{ batch.pk }}
-                      {% endif %}
-                    </a>
-                    {% if batch.file %}<div class="cell-meta">{{ batch.file.name }}</div>{% endif %}
+                    {% if can_access_source_files %}
+                      <a class="indicator-link"
+                         href="{% url 'monitoring:import_detail' batch.pk %}">
+                        {% if batch.source %}
+                          {{ batch.source.name }}
+                        {% elif batch.kind == 'gpt' %}
+                          Предложения GPT
+                        {% else %}
+                          Импорт № {{ batch.pk }}
+                        {% endif %}
+                      </a>
+                      {% if batch.file %}<div class="cell-meta">{{ batch.file.name }}</div>{% endif %}
+                    {% else %}
+                      Импорт № {{ batch.pk }}
+                      {% if batch.source %}<div class="cell-meta">{{ batch.source.name }}</div>{% endif %}
+                    {% endif %}
                   </td>
                   <td role="cell" data-label="Состояние">
                     <div class="import-cell-value">
@@ -141,18 +148,20 @@
                       {% if batch.status == 'confirmed' %}
                         Новых версий: {{ batch.result.versions_created|default:0 }}
                         <div class="cell-meta">Без изменений: {{ batch.result.unchanged|default:0 }}</div>
-                      {% elif batch.status == 'error' %}
+                      {% elif batch.status == 'error' and can_access_source_files %}
                         {{ batch.result.error|truncatechars:120 }}
                       {% else %}
                         {{ batch.get_status_display }}
                       {% endif %}
                     </div>
                   </td>
-                  <td role="cell" class="import-cell-action">
-                    <a class="row-arrow"
-                       href="{% url 'monitoring:import_detail' batch.pk %}"
-                       aria-label="Открыть импорт № {{ batch.pk }}">{% icon 'arrow-right' %}</a>
-                  </td>
+                  {% if can_access_source_files %}
+                    <td role="cell" class="import-cell-action">
+                      <a class="row-arrow"
+                         href="{% url 'monitoring:import_detail' batch.pk %}"
+                         aria-label="Открыть импорт № {{ batch.pk }}">{% icon 'arrow-right' %}</a>
+                    </td>
+                  {% endif %}
                 </tr>
               {% endfor %}
             </tbody>
@@ -161,7 +170,7 @@
       {% else %}
         <div class="empty-state import-empty">
           <h3>Загрузок ещё не было</h3>
-          {% if can_edit %}<p>Выберите файл, чтобы создать первый импорт.</p>{% endif %}
+          {% if can_import %}<p>Выберите файл, чтобы создать первый импорт.</p>{% endif %}
         </div>
       {% endif %}
     </section>

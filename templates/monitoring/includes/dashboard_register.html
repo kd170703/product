@@ -49,7 +49,7 @@
         {% if dashboard_has_filters %}
           <p>Попробуйте другой период, территорию или поисковый запрос.</p>
           <a class="button button-secondary" href="{{ request.path }}">Сбросить фильтры</a>
-        {% elif can_edit %}
+        {% elif can_import %}
           <p>Загрузите Excel, чтобы проверить значения и построить диаграммы.</p>
           <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импортировать Excel</a>
         {% else %}

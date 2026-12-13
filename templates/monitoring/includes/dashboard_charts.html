@@ -101,7 +101,7 @@
       {% if dashboard_has_filters %}
         <p>Измените фильтры, чтобы построить диаграммы.</p>
         <a class="button button-secondary" href="{{ request.path }}#charts">Сбросить фильтры</a>
-      {% elif can_edit %}
+      {% elif can_import %}
         <p>Диаграммы появятся после подтверждения импорта.</p>
         <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импортировать Excel</a>
       {% endif %}

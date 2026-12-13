@@ -1,4 +1,5 @@
 from django.contrib import admin
+from .permissions import can_access_source_files
 from .models import (
     AnswerOption,
     DataIssue,
@@ -69,15 +70,23 @@ class DataIssueAdmin(ImmutableAdmin):
     search_fields = ["code", "description"]
 
 
-for model in [
-    Observation,
-    ObservationVersion,
-    ManualCorrection,
-    Publication,
-    ReportSnapshot,
-    ImportBatch,
-    LoadRun,
-]:
+@admin.register(ImportBatch, Publication)
+class SourceFileAdmin(ImmutableAdmin):
+    def has_view_permission(self, request, obj=None):
+        return can_access_source_files(request.user) and super().has_view_permission(request, obj)
+
+
+@admin.register(ObservationVersion, ReportSnapshot)
+class SourceMetadataAdmin(ImmutableAdmin):
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        if can_access_source_files(request.user):
+            return fields
+        # Both JSON fields may contain the original text of an imported row.
+        return [field for field in fields if field not in {"provenance", "snapshot"}]
+
+
+for model in [Observation, ManualCorrection, LoadRun]:
     admin.site.register(model, ImmutableAdmin)
 
 
