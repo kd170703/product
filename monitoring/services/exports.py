@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .registry_parser import TOPICS
+from .presentation import format_source_location
 
 SECTION_NAMES = {
     "sociology": "Социология",
@@ -162,12 +163,7 @@ def _safe_url(value):
 
 
 def source_location(row):
-    p = row.get("provenance") or {}
-    return ", ".join(
-        str(p[k])
-        for k in ("file", "filename", "sheet", "page", "table", "cell", "code")
-        if p.get(k) not in (None, "")
-    )
+    return format_source_location(row.get("provenance") or {})
 
 
 def _topic_rows(rows):
@@ -427,6 +423,10 @@ def _indicator_groups(rows):
             row["territory"],
             row["group"],
             row.get("question_version_id"),
+            # Manual entries share a generic label, even for unrelated documents.
+            (row["source_name"], row["source_url"], source_location(row))
+            if row["provenance"].get("detail")
+            else None,
         )
         groups.setdefault(key, []).append(row)
     return list(groups.values())
@@ -446,8 +446,21 @@ def _value_with_unit(row):
     return value + ("" if row["unit"] == "%" else " ") + row["unit"]
 
 
+def _source_reference(paragraph, row):
+    _add_hyperlink(
+        paragraph, row["source_name"] or row["source_url"] or "Исходный файл", row["source_url"]
+    )
+    location = source_location(row)
+    if location:
+        paragraph.add_run(" · " + location)
+
+
 def _cell_sources(cell, rows):
     """Compact source references inside each editable content cell."""
+    if rows[0]["provenance"].get("detail"):
+        # _indicator_groups keeps one manual reference per group of periods.
+        _source_reference(cell.add_paragraph("Источник: "), rows[0])
+        return
     sources = OrderedDict()
     for row in rows:
         provenance = row.get("provenance") or {}
@@ -686,12 +699,10 @@ def render_docx(rows, filters=None, metadata=None):
                     doc.add_paragraph(
                         f"{row['period_label']} · {row['territory']} — {_value_with_unit(row)}"
                     )
-                    p = doc.add_paragraph()
-                    _add_hyperlink(
-                        p,
-                        row["source_name"] or row["source_url"] or "Исходный файл",
-                        row["source_url"],
-                    )
+                    if not row["provenance"].get("detail"):
+                        _source_reference(doc.add_paragraph(), row)
+                if first["provenance"].get("detail"):
+                    _source_reference(doc.add_paragraph(), first)
 
     chart_specs = []
     from .charts import build_chart_specs
@@ -726,12 +737,7 @@ def render_docx(rows, filters=None, metadata=None):
         key = (row["source_name"], row["source_url"], source_location(row))
         sources.setdefault(key, row)
     for row in sources.values():
-        p = doc.add_paragraph()
-        _add_hyperlink(
-            p, row["source_name"] or row["source_url"] or "Исходный файл", row["source_url"]
-        )
-        if source_location(row):
-            p.add_run(" · " + source_location(row))
+        _source_reference(doc.add_paragraph(), row)
     # Source conflicts remain inspectable without workflow-status badges in the
     # reporting table. No competing value is selected or recalculated here.
     conflict_notes = OrderedDict()

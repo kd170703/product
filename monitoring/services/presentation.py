@@ -19,3 +19,13 @@ def clean_public_data(value):
     if isinstance(value, dict):
         return {k: clean_public_data(v) for k, v in value.items()}
     return value
+
+
+def format_source_location(provenance, *, separator=", "):
+    """Format both structured import coordinates and free-form manual references."""
+    parts = dict.fromkeys(
+        str(provenance[key]).strip()
+        for key in ("file", "filename", "sheet", "page", "table", "cell", "code", "detail")
+        if provenance.get(key) not in (None, "")
+    )
+    return separator.join(part for part in parts if part)

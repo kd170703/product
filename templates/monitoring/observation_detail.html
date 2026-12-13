@@ -92,7 +92,7 @@
                href="{% url 'monitoring:download' 'publication' row.publication_id 'original' %}">{% icon 'download' %} Исходная публикация</a>
           {% endif %}
         </div>
-        {% if row.source_detail %}
+        {% if row.provenance.file or row.provenance.sheet or row.provenance.cell or row.provenance.page %}
           <dl class="observation-source-location">
             {% if row.provenance.file %}
               <div>

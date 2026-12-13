@@ -4,7 +4,7 @@ from django.db.models import Q, Prefetch, FilteredRelation
 from monitoring.models import Observation, ManualCorrection, Methodology, Indicator
 from .periods import normalize_period_filters, _date
 from .charts import chart_groups, chart_order, render_chart_groups
-from .presentation import clean_public_data
+from .presentation import clean_public_data, format_source_location
 
 
 def display_number(value):
@@ -156,9 +156,7 @@ def serialize_observations(observations):
         source_name = (
             publication.source.name if publication else provenance.get("label") or "Ручная запись"
         )
-        source_detail = " · ".join(
-            str(provenance.get(x)) for x in ["file", "sheet", "cell", "page"] if provenance.get(x)
-        )
+        source_detail = format_source_location(provenance, separator=" · ")
         status = "conflict" if unit_conflict or (c and c.conflict) else v.status
         topics = [{"slug": t.slug, "name": t.name} for t in obs.indicator.topics.all()]
         rows.append(
