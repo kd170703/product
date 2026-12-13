@@ -171,7 +171,7 @@
               {% for issue in issues|slice:':50' %}
                 <li>
                   {% if issue.message %}
-                    <span class="code-inline">{{ issue.key|default:issue.code }}</span> {{ issue.message }}
+                    <span class="code-inline">{% firstof issue.key issue.code %}</span> {{ issue.message }}
                     {% if issue.source %}<div class="cell-meta">{{ issue.source }}</div>{% endif %}
                   {% else %}
                     {{ issue }}
