@@ -103,6 +103,8 @@ def normalize_row(row):
 
 
 def display_value(row):
+    if row.get("unit_conflict"):
+        return "Сверьте единицы"
     if row.get("data_state") != "value":
         return STATE_NAMES.get(row.get("data_state"), "Нет данных")
     value = row.get("value")
@@ -835,7 +837,9 @@ def render_xlsx(rows, filters=None, metadata=None):
                 SECTION_NAMES.get(row["section"], row["section"]),
                 "; ".join(row["topics"]),
                 _native_number(row["value"]) if row["data_state"] == "value" else None,
-                "Значение"
+                "Сверьте единицы"
+                if row.get("unit_conflict")
+                else "Значение"
                 if row["data_state"] == "value"
                 else STATE_NAMES.get(row["data_state"], row["data_state"]),
                 row["unit"],

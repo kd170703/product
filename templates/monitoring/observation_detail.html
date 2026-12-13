@@ -29,7 +29,11 @@
         {% if corrections %}<a href="#observation-corrections">История ручных поправок</a>{% endif %}
       </nav>
     </header>
-    {% if active_correction.conflict %}
+    {% if row.unit_conflict %}
+      <div class="notice notice-warning">
+        <strong>Единица измерения изменилась.</strong> Поправка в «{{ active_correction.based_on.unit }}» временно не применяется. Выберите значение источника или внесите новую поправку в «{{ row.unit }}».
+      </div>
+    {% elif active_correction.conflict %}
       <div class="notice notice-warning">
         <strong>Источник обновился после ручной поправки.</strong> Сейчас применяется поправка. Выберите, какое значение использовать, и сохраните обоснование.
       </div>
@@ -45,7 +49,9 @@
         </div>
         <div class="observation-value-line">
           <strong class="observation-value{% if row.data_state != 'value' %} observation-value-text{% endif %}">{{ row.value_display|default:'Нет данных' }}</strong>
-          {% if row.unit %}<span class="observation-unit">{{ row.unit }}</span>{% endif %}
+          {% if row.unit and not row.unit_conflict %}
+            <span class="observation-unit">{{ row.unit }}</span>
+          {% endif %}
         </div>
         {% if row.has_correction %}
           <p class="observation-correction">
@@ -248,11 +254,14 @@
           </div>
           <div class="detail-body">
             <p class="help-text">
-              Исходное значение остаётся в истории. Поправка применяется отдельно и сохраняет автора и обоснование.
+              Введите значение в единице измерения источника «{{ row.unit }}». Исходная версия останется в истории.
             </p>
             <form method="post">
               {% csrf_token %}
               <input type="hidden" name="action" value="correct">
+              <input type="hidden"
+                     name="source_version"
+                     value="{{ observation.current_version_id }}">
               {{ correction_form.non_field_errors }}
               <div class="form-grid">
                 {% for field in correction_form %}
@@ -278,11 +287,14 @@
               <p class="help-text">
                 Исходное значение: <strong>{{ observation.current_version.value|default_if_none:'Нет данных' }} {{ row.unit }}</strong>
                 <br>
-                Поправка: <strong>{{ active_correction.value|default_if_none:'Нет данных' }} {{ row.unit }}</strong>
+                Поправка: <strong>{{ active_correction.value|default_if_none:'Нет данных' }} {{ active_correction.based_on.unit }}</strong>
               </p>
               <form method="post">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="resolve">
+                <input type="hidden"
+                       name="source_version"
+                       value="{{ observation.current_version_id }}">
                 {{ resolution_form.non_field_errors }}
                 {% for field in resolution_form %}
                   <div class="form-field field-stack">
@@ -391,9 +403,13 @@
                     <span class="observation-history-label" aria-hidden="true">Значение</span>
                     <div>
                       {{ correction.get_data_state_display }}
-                      {% if correction.data_state == 'value' %}: {{ correction.value }}{% endif %}
+                      {% if correction.data_state == 'value' %}
+                        : {{ correction.value }} {{ correction.based_on.unit }}
+                      {% endif %}
                       <div class="cell-meta">
-                        {% if correction.active %}
+                        {% if correction.active and row.unit_conflict %}
+                          Ждёт сверки
+                        {% elif correction.active %}
                           Применяется
                         {% else %}
                           В истории

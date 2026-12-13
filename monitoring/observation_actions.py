@@ -18,7 +18,13 @@ def correct(obs, form, user):
 @transaction.atomic
 def resolve(obs, form, user, active_correction):
     data = form.cleaned_data
-    resolve_correction(active_correction, data["choice"], data["reason"], user)
+    resolve_correction(
+        active_correction,
+        data["choice"],
+        data["reason"],
+        user,
+        expected_version=obs.current_version_id,
+    )
     recompute_formulas({obs.indicator.code})
 
 
@@ -37,6 +43,9 @@ def process_action(request, obs, active_correction):
     form = correction_form if correcting else resolution_form if resolving else None
     success = None
     try:
+        version = request.POST.get("source_version")
+        if form is not None and version and version != str(obs.current_version_id):
+            raise ValidationError("Источник обновился. Сверьте значение и единицу измерения.")
         if correcting:
             if form.is_valid():
                 correct(obs, form, request.user)
@@ -57,4 +66,6 @@ def process_action(request, obs, active_correction):
             messages.error(request, "; ".join(exc.messages))
     if success:
         messages.success(request, success)
+    if active_correction and active_correction.unit_conflict(obs.current_version):
+        resolution_form.fields["choice"].choices = [("source", "Новое значение источника")]
     return success, correction_form, resolution_form

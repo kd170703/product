@@ -65,6 +65,16 @@ QUALITY = {
 }
 
 
+def with_unit_conflict(qs):
+    """Match numeric corrections whose original unit differs from the current source."""
+    from django.db.models import F
+
+    return with_quality(qs).annotate(
+        unit_conflict=Q(applied__data_state="value")
+        & ~Q(applied__based_on__unit=F("current_version__unit"))
+    )
+
+
 def with_quality(qs):
     from django.db.models import Case, CharField, Value, When
     from django.db.models.functions import Coalesce
@@ -96,13 +106,26 @@ def detailed(qs):
         "wave",
     ).prefetch_related(
         "indicator__topics",
-        Prefetch("corrections", queryset=ManualCorrection.objects.filter(active=True)),
+        Prefetch(
+            "corrections",
+            queryset=ManualCorrection.objects.filter(active=True)
+            .select_related("based_on")
+            .only("observation_id", "value", "data_state", "conflict", "reason", "based_on__unit"),
+        ),
     )
 
 
 def filtered_observations(filters, section=None, *, observation_ids=None):
     qs = observation_queryset(filters, section, observation_ids=observation_ids)
     return serialize_observations(detailed(qs))
+
+
+def effective_measurement(version, correction):
+    if correction is None:
+        return version.value, version.data_state, False
+    if correction.unit_conflict(version):
+        return None, "missing", True
+    return correction.value, correction.data_state, False
 
 
 def serialize_observations(observations):
@@ -113,8 +136,15 @@ def serialize_observations(observations):
             continue
         corrections = list(obs.corrections.all())
         c = corrections[0] if corrections else None
-        value = c.value if c else v.value
-        state = c.data_state if c else v.data_state
+        value, state, unit_conflict = effective_measurement(v, c)
+        issues = list(v.issues)
+        if unit_conflict:
+            issues.append(
+                f"Единица изменилась с «{c.based_on.unit}» на «{v.unit}». "
+                "До сверки ручной поправки значение не приводится."
+            )
+        elif c and c.conflict:
+            issues.append("Применена ручная поправка. Источник обновился после её внесения.")
         publication = v.publication
         provenance = v.provenance or {}
         source_url = (
@@ -129,7 +159,7 @@ def serialize_observations(observations):
         source_detail = " · ".join(
             str(provenance.get(x)) for x in ["file", "sheet", "cell", "page"] if provenance.get(x)
         )
-        status = "conflict" if c and c.conflict else v.status
+        status = "conflict" if unit_conflict or (c and c.conflict) else v.status
         topics = [{"slug": t.slug, "name": t.name} for t in obs.indicator.topics.all()]
         rows.append(
             {
@@ -143,7 +173,10 @@ def serialize_observations(observations):
                 "topics_display": ", ".join(t["name"] for t in topics),
                 "value": str(value) if value is not None else None,
                 "original_value": str(v.value) if v.value is not None else None,
-                "value_display": display_number(value)
+                "unit_conflict": unit_conflict,
+                "value_display": "Сверьте единицы"
+                if unit_conflict
+                else display_number(value)
                 if state == "value"
                 else ("Неприменимо" if state == "na" else "Нет данных"),
                 "data_state": state,
@@ -191,7 +224,7 @@ def serialize_observations(observations):
                 "version_number": v.number,
                 "method_version_id": v.methodology_id,
                 "method": v.get_method_display(),
-                "issues": v.issues,
+                "issues": issues,
                 "question_version_id": obs.question_version_id,
                 "wave_id": obs.wave_id,
             }
@@ -200,14 +233,15 @@ def serialize_observations(observations):
 
 
 def weighted_accuracy(rows):
-    usable = [r for r in rows if r["section"] == "fintest" and r.get("data_state") == "value"]
-    if not usable:
-        return {"value": None, "limitation": "Нет результатов финтеста для выбранных фильтров."}
-    if any(r.get("status") == "conflict" or r.get("correction_conflict") for r in usable):
+    results = [r for r in rows if r["section"] == "fintest"]
+    if any(r.get("status") == "conflict" or r.get("correction_conflict") for r in results):
         return {
             "value": None,
             "limitation": "Сначала разрешите расхождения: конфликтующие результаты не агрегируются.",
         }
+    usable = [r for r in results if r.get("data_state") == "value"]
+    if not usable:
+        return {"value": None, "limitation": "Нет результатов финтеста для выбранных фильтров."}
     if len({r["territory"] for r in usable}) > 1:
         return {
             "value": None,
@@ -293,9 +327,9 @@ def chart_rows(qs):
         .prefetch_related(
             Prefetch(
                 "corrections",
-                queryset=ManualCorrection.objects.filter(active=True).only(
-                    "observation_id", "value", "data_state", "conflict"
-                ),
+                queryset=ManualCorrection.objects.filter(active=True)
+                .select_related("based_on")
+                .only("observation_id", "value", "data_state", "conflict", "based_on__unit"),
                 to_attr="active_corrections",
             )
         )
@@ -303,6 +337,7 @@ def chart_rows(qs):
     ):
         v = obs.current_version
         c = next(iter(obs.active_corrections), None)
+        value, state, unit_conflict = effective_measurement(v, c)
         publication = v.publication
         provenance = v.provenance or {}
         yield {
@@ -322,9 +357,9 @@ def chart_rows(qs):
             "group": obs.group,
             "answer": obs.answer,
             "question_version_id": obs.question_version_id,
-            "value": c.value if c else v.value,
-            "data_state": c.data_state if c else v.data_state,
-            "status": "conflict" if c and c.conflict else v.status,
+            "value": value,
+            "data_state": state,
+            "status": "conflict" if unit_conflict or (c and c.conflict) else v.status,
             "numerator": None if c else v.numerator,
             "denominator": None if c else v.denominator,
             "source_name": publication.source.name

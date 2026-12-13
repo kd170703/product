@@ -47,6 +47,7 @@ from .services.selectors import (
     chart_rows,
     dashboard_payload,
     observation_queryset,
+    with_unit_conflict,
     QUALITY,
 )
 
@@ -627,6 +628,10 @@ def reports(request):
             "active": "reports",
             **_filter_context(filters),
             "rows_count": selection.count(),
+            "unit_conflict": with_unit_conflict(selection)
+            .filter(unit_conflict=True)
+            .only("pk")
+            .first(),
             "previous": previous,
             "compare": compare,
             "comparison_query": urlencode({**filters, "compare": "1"}),

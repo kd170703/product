@@ -456,6 +456,10 @@ class ObservationVersion(models.Model):
 
 
 class ManualCorrection(models.Model):
+    def unit_conflict(self, version):
+        """A numeric correction is expressed in the units of its original version."""
+        return self.data_state == "value" and self.based_on.unit != version.unit
+
     observation = models.ForeignKey(
         Observation, on_delete=models.PROTECT, related_name="corrections", verbose_name="Наблюдение"
     )

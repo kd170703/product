@@ -4,7 +4,7 @@ from django.core.paginator import Paginator
 from django.db.models import F, Case, When
 
 from .exports import display_value
-from .selectors import with_quality
+from .selectors import with_unit_conflict
 
 
 def changes_since(report, selection, page_number):
@@ -19,7 +19,7 @@ def changes_since(report, selection, page_number):
         return None
     changes = []
     current = (
-        with_quality(selection)
+        with_unit_conflict(selection)
         .annotate(
             effective_value=Case(
                 When(applied__pk__isnull=False, then=F("applied__value")),
@@ -36,6 +36,7 @@ def changes_since(report, selection, page_number):
             "current_version_id",
             "current_version__methodology_id",
             "applied__pk",
+            "unit_conflict",
             "effective_value",
             "effective_state",
             "current_version__unit",
@@ -66,6 +67,7 @@ def changes_since(report, selection, page_number):
                     "before": _label(before) if before else "—",
                     "after": _label(
                         {
+                            "unit_conflict": row["unit_conflict"],
                             "value": row["effective_value"],
                             "data_state": row["effective_state"],
                             "unit": row["current_version__unit"],

@@ -52,7 +52,7 @@
           </td>
           <td class="number-cell" data-label="Значение" role="cell">
             <strong class="{% if row.data_state != 'value' %}muted{% endif %}">{{ row.value_display }}</strong>
-            <small>{{ row.unit }}</small>
+            {% if not row.unit_conflict %}<small>{{ row.unit }}</small>{% endif %}
             {% if row.has_correction %}<span class="correction-label">Ручная поправка</span>{% endif %}
           </td>
           <td class="nowrap" data-label="Период" role="cell">{{ row.period_label|default:'Не указан' }}</td>

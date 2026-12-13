@@ -348,7 +348,10 @@ def upsert_observation(record, publication=None, user=None, method="auto", *, in
 @transaction.atomic
 def apply_correction(obs, value, data_state, reason, user):
     require_editor(user)
+    expected_version = obs.current_version_id
     obs = Observation.objects.select_for_update().get(pk=obs.pk)
+    if obs.current_version_id != expected_version:
+        raise ValidationError("Источник обновился. Сверьте значение и единицу измерения.")
     if not obs.current_version:
         raise ValidationError("Нет исходной версии.")
     if not str(reason).strip():
@@ -375,18 +378,29 @@ def apply_correction(obs, value, data_state, reason, user):
 
 
 @transaction.atomic
-def resolve_correction(correction, choice, reason, user):
+def resolve_correction(correction, choice, reason, user, *, expected_version=None):
     require_editor(user)
     if choice not in ["source", "correction"] or not reason.strip():
         raise ValidationError("Нужны решение и обоснование.")
-    correction = ManualCorrection.objects.select_for_update().get(pk=correction.pk, active=True)
+    # Match the lock order used by imports. Compare units before changing based_on.
+    obs = Observation.objects.select_for_update().get(pk=correction.observation_id)
+    if expected_version is not None and obs.current_version_id != expected_version:
+        raise ValidationError("Источник обновился. Сверьте значение и единицу измерения.")
+    try:
+        correction = ManualCorrection.objects.select_for_update().get(pk=correction.pk, active=True)
+    except ManualCorrection.DoesNotExist:
+        raise ValidationError("Поправка уже изменена. Обновите страницу.") from None
+    if choice == "correction" and correction.unit_conflict(obs.current_version):
+        raise ValidationError(
+            "Единица измерения изменилась. Выберите источник или внесите новую поправку."
+        )
     correction.active = choice == "correction"
     correction.conflict = False
     correction.resolution = reason
     correction.resolved_by = user
     correction.resolved_at = timezone.now()
     if correction.active:
-        correction.based_on = correction.observation.current_version
+        correction.based_on = obs.current_version
     correction.save()
     return correction
 
