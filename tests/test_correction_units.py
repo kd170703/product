@@ -65,7 +65,12 @@ class CorrectionUnitTests(TestCase):
         self.assertNotContains(response, "980 млн")
         report.refresh_from_db()
         self.assertEqual(report.snapshot, snapshot)
-        sheet = load_workbook(BytesIO(render_xlsx(rows)))["Наблюдения"]
+        book = load_workbook(BytesIO(render_xlsx(rows)))
+        summary = book["Сводка"]
+        self.assertEqual(summary["F6"].value, "Сверьте единицы")
+        self.assertEqual(sum(row[3].value for row in summary[7:11]), 0)
+        self.assertEqual(sum(row[5].value for row in summary[7:11]), 1)
+        sheet = book["Наблюдения"]
         self.assertIsNone(sheet["F2"].value)
         self.assertEqual(sheet["G2"].value, "Сверьте единицы")
         document = Document(BytesIO(render_docx(rows)))

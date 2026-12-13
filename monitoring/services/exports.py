@@ -790,7 +790,9 @@ def render_xlsx(rows, filters=None, metadata=None):
     summary.append(["Наблюдений", len(rows)])
     summary.append(["Снимок", metadata.get("checksum", "")])
     summary.append([])
-    summary.append(["Раздел", "Наблюдений", "Значений", "Нет данных", "Неприменимо"])
+    summary.append(
+        ["Раздел", "Наблюдений", "Значений", "Нет данных", "Неприменимо", "Сверьте единицы"]
+    )
     for code, name in SECTION_NAMES.items():
         subset = [row for row in rows if row["section"] == code]
         summary.append(
@@ -798,8 +800,12 @@ def render_xlsx(rows, filters=None, metadata=None):
                 name,
                 len(subset),
                 sum(row["data_state"] == "value" for row in subset),
-                sum(row["data_state"] == "missing" for row in subset),
+                sum(
+                    row["data_state"] == "missing" and not row.get("unit_conflict")
+                    for row in subset
+                ),
                 sum(row["data_state"] == "na" for row in subset),
+                sum(bool(row.get("unit_conflict")) for row in subset),
             ]
         )
     summary.append([])
