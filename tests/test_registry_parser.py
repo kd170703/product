@@ -126,6 +126,92 @@ class RegistryParserTests(TestCase):
         self.assertEqual(set(definition["topics"]), {"savings", "insurance"})
         self.assertTrue(any(o["unit"] == "ранг" for o in observations))
 
+    def test_fintest_keeps_the_original_periods_and_reads_additional_pairs(self):
+        workbook = load_workbook(self.path)
+        sheet = workbook.worksheets[2]
+        sheet["I2"] = "II полугодие 2026 года"
+        sheet.merge_cells("I2:J2")
+        sheet["I3"], sheet["J3"] = "Количество прохождений", "Доля верных ответов, %"
+        sheet["I4"], sheet["J4"] = 80, 0.39
+        sheet["K2"] = 2027
+        sheet["K3"], sheet["L3"] = "Количество", "%"
+        sheet["K4"], sheet["L4"] = 30, 0.25
+        workbook.save(self.path)
+        preview = parse_registry(self.path)
+        self.assertFalse([i for i in preview["issues"] if i["severity"] == "error"])
+        rows = [r for r in preview["observations"] if r["section"] == "fintest"]
+        self.assertEqual(
+            [(r["period_start"], r["period_end"]) for r in rows],
+            [
+                ("2024-08-01", "2024-12-31"),
+                ("2025-01-01", "2025-12-31"),
+                ("2026-01-01", "2026-06-30"),
+                ("2026-07-01", "2026-12-31"),
+                ("2027-01-01", "2027-12-31"),
+            ],
+        )
+        self.assertEqual(rows[3]["source"]["count_cell"], "I4")
+        self.assertEqual(rows[3]["source"]["cell"], "J4")
+        self.assertEqual(rows[3]["denominator"], "80")
+        self.assertEqual(rows[3]["value"], "39.00")
+
+    def test_fintest_parses_the_whole_header_and_ignores_notes_past_the_table(self):
+        workbook = load_workbook(self.path)
+        sheet = workbook.worksheets[2]
+        sheet["J1"] = "Примечание к финтесту"
+        for label, start, end in [
+            ("2026 год", "2026-01-01", "2026-12-31"),
+            ("2-е полугодие 2027 г.", "2027-07-01", "2027-12-31"),
+            ("Ⅳ кв. 2027", "2027-10-01", "2027-12-31"),
+            ("2 квартал 2028 года", "2028-04-01", "2028-06-30"),
+            ("Январь–сентябрь 2026", "2026-01-01", "2026-09-30"),
+            ("февраль 2028", "2028-02-01", "2028-02-29"),
+            ("05.11.2026 — 15.01.2027", "2026-11-05", "2027-01-15"),
+            ("2027-05-15 - 2027-06-28", "2027-05-15", "2027-06-28"),
+        ]:
+            with self.subTest(label=label):
+                sheet["G2"] = label
+                workbook.save(self.path)
+                preview = parse_registry(self.path)
+                self.assertFalse([i for i in preview["issues"] if i["severity"] == "error"])
+                row = next(r for r in preview["observations"] if r["source"]["cell"] == "H4")
+                self.assertEqual(row["period_label"], label)
+                self.assertEqual((row["period_start"], row["period_end"]), (start, end))
+
+    def test_fintest_refuses_ambiguous_dates_and_incomplete_pairs(self):
+        for cell, value, code in [
+            ("G2", None, "unknown_fintest_period"),
+            ("G2", "IV кв. 2026 / 2026", "unknown_fintest_period"),
+            ("G2", "III полугодие 2026", "unknown_fintest_period"),
+            ("G2", "март — январь 2027 года", "unknown_fintest_period"),
+            ("G2", "29.02.2027 - 31.03.2027", "unknown_fintest_period"),
+            ("G2", "01.03.2028 - 28.02.2028", "unknown_fintest_period"),
+            ("H2", "2027 год", "invalid_fintest_columns"),
+            ("H3", None, "invalid_fintest_columns"),
+            ("G3", "%", "invalid_fintest_columns"),
+        ]:
+            with self.subTest(cell=cell, value=value):
+                workbook = load_workbook(self.path)
+                workbook.worksheets[2][cell] = value
+                path = self.path.with_name("invalid.xlsx")
+                workbook.save(path)
+                preview = parse_registry(path)
+                errors = [i for i in preview["issues"] if i["severity"] == "error"]
+                self.assertEqual([(i["code"], i["source"]["cell"]) for i in errors], [(code, "G2")])
+                self.assertEqual(preview["summary"]["by_section"]["fintest"], 2)
+
+    def test_fintest_flags_an_unpaired_column_even_when_other_periods_are_valid(self):
+        workbook = load_workbook(self.path)
+        sheet = workbook.worksheets[2]
+        sheet["I2"], sheet["I3"], sheet["I4"] = "2027 год", "Количество", 5
+        workbook.save(self.path)
+        preview = parse_registry(self.path)
+        errors = [i for i in preview["issues"] if i["severity"] == "error"]
+        self.assertEqual(
+            [(i["code"], i["source"]["cell"]) for i in errors], [("invalid_fintest_columns", "I2")]
+        )
+        self.assertEqual(preview["summary"]["by_section"]["fintest"], 3)
+
     def test_zero_denominator_is_distinct_from_true_zero(self):
         observations = [o for o in self.preview["observations"] if o["section"] == "fintest"]
         undefined = next(o for o in observations if o["denominator"] == "0")

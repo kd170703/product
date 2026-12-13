@@ -6,6 +6,7 @@ published rounded ratios and missing counts remain uncertain in the preview.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -13,6 +14,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from unicodedata import normalize
 from urllib.parse import parse_qs, urlparse
 
 from openpyxl import load_workbook
@@ -101,6 +103,113 @@ def _link(cell):
     if url and "officeapps.live.com" in urlparse(url).netloc:
         url = parse_qs(urlparse(url).query).get("src", [url])[0]
     return {"url": url, "raw_url": raw, "label": value}
+
+
+_MONTHS = {
+    name: index
+    for index, name in enumerate(
+        "январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь".split(),
+        1,
+    )
+}
+
+
+def _fintest_period(label):
+    """Use only complete period labels. A year inside an unknown label is not a date range."""
+    text = _normal(normalize("NFKC", label)).translate(str.maketrans("–—−", "---"))
+    explicit = re.fullmatch(
+        r"(\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2})\s*-\s*"
+        r"(\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2})",
+        text,
+    )
+    if explicit:
+        try:
+            start, end = (
+                datetime.strptime(value, "%d.%m.%Y" if "." in value else "%Y-%m-%d").date()
+                for value in explicit.groups()
+            )
+        except ValueError:
+            return None
+        return (start.isoformat(), end.isoformat()) if start <= end else None
+
+    match = re.fullmatch(r"(?:за )?(?:(.+) )?((?:19|20|21)\d{2})(?:\s*г(?:ода?)?\.?)?", text)
+    if not match:
+        return None
+    part, year = match[1], int(match[2])
+    if not part:
+        first, last = 1, 12
+    elif segment := re.fullmatch(
+        r"(iv|i{1,3}|[1-4])(?:-[ей])?\s*(полугодие|полуг\.?|квартал|кв\.?)", part
+    ):
+        number = segment[1]
+        index = int(number) if number.isdigit() else ("i", "ii", "iii", "iv").index(number) + 1
+        length = 6 if segment[2].startswith("полуг") else 3
+        last = index * length
+        if last > 12:
+            return None
+        first = last - length + 1
+    else:
+        start, separator, end = part.partition("-")
+        first = _MONTHS.get(start.strip())
+        last = _MONTHS.get(end.strip()) if separator else first
+        if not first or not last or first > last:
+            return None
+    return date(year, first, 1).isoformat(), date(year, last, monthrange(year, last)[1]).isoformat()
+
+
+def _fintest_columns(sheet, issue):
+    """The first two columns identify the question, followed by count/share pairs."""
+    last_column, last_row = sheet.max_column, sheet.max_row
+    found = False
+    for ncol in range(3, last_column + 1, 2):
+        pcol = ncol + 1
+        # Ignore formatting and notes in row 1 beyond the last period.
+        if not any(
+            cell.value is not None
+            for row in sheet.iter_rows(
+                min_row=2, max_row=last_row, min_col=ncol, max_col=min(pcol, last_column)
+            )
+            for cell in row
+        ):
+            continue
+        found = True
+        header = sheet.cell(2, ncol)
+        label = str(header.value) if header.value is not None else ""
+        dates = _fintest_period(label)
+        if not dates:
+            issue(
+                "unknown_fintest_period",
+                f"Финтест, {header.coordinate}. Не удалось определить период «{label}». Укажите год, полугодие, квартал, месяц или диапазон.",
+                sheet.title,
+                header.coordinate,
+                severity="error",
+            )
+            continue
+        count = _normal(sheet.cell(3, ncol).value)
+        share = _normal(sheet.cell(3, pcol).value)
+        other = sheet.cell(2, pcol).value
+        if (
+            (other is not None and _fintest_period(str(other)) != dates)
+            or not re.search(r"\b(?:количество|кол[- ]?во|число)\b", count)
+            or not re.search(r"%|процент|дол[яи]", share)
+        ):
+            issue(
+                "invalid_fintest_columns",
+                f"Финтест, {header.coordinate}. Для «{label}» нужны два столбца под общим заголовком — количество прохождений и процент верных ответов.",
+                sheet.title,
+                header.coordinate,
+                severity="error",
+            )
+            continue
+        yield ncol, pcol, label, dates
+    if not found:
+        issue(
+            "invalid_fintest_columns",
+            "Финтест, C2. Укажите хотя бы один период и его столбцы количества и процента.",
+            sheet.title,
+            "C2",
+            severity="error",
+        )
 
 
 def parse_registry(path):
@@ -580,6 +689,7 @@ def parse_registry(path):
                 sheet.title,
                 "A1",
             )
+            columns = list(_fintest_columns(sheet, issue))
             for row in range(4, sheet.max_row + 1):
                 raw_topic, title = sheet.cell(row, 1).value, sheet.cell(row, 2).value
                 if not title:
@@ -595,21 +705,11 @@ def parse_registry(path):
                     )
                     continue
                 ikey, qkey = question("fintest", str(title), [tkey], study_key, "unknown")
-                for ncol, pcol in [(3, 4), (5, 6), (7, 8)]:
-                    period = str(sheet.cell(2, ncol).value or "")
+                for ncol, pcol, period, dates in columns:
                     count = sheet.cell(row, ncol).value
                     share = sheet.cell(row, pcol).value
                     if count is None and share is None:
                         continue
-                    dates = (
-                        ("2024-08-01", "2024-12-31")
-                        if "2024" in period
-                        else ("2025-01-01", "2025-12-31")
-                        if "2025" in period
-                        else ("2026-01-01", "2026-06-30")
-                        if "2026" in period
-                        else (None, None)
-                    )
                     number = _decimal(share)
                     # The source workbook's fraction format is percentage. Preserve raw too.
                     percent = format(Decimal(number) * 100, "f") if number is not None else None
