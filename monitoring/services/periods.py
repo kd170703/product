@@ -5,6 +5,7 @@ filter may find its explicitly stated quarter, but classification remains mixed.
 Stock dates on the first day of a quarter are closing balances of the previous
 quarter; custom date filters continue to use the actual observation date.
 """
+
 from __future__ import annotations
 
 import calendar
@@ -17,12 +18,21 @@ _YEAR = r"(?:19|20|21)\d{2}"
 _Q = r"(?:iv|iii|ii|i|[1-4])"
 _QUARTER_WORD = r"(?:квартал(?:а|у|ом|е)?|кв\.?)"
 _QUARTER_PATTERNS = [
-    re.compile(rf"(?<![\w])(?P<quarter>{_Q})\s*(?:[-–]?\s*(?:й|ый|ой))?\s*{_QUARTER_WORD}\s*(?:за\s*)?(?P<year>{_YEAR})(?!\d)", re.I),
+    re.compile(
+        rf"(?<![\w])(?P<quarter>{_Q})\s*(?:[-–]?\s*(?:й|ый|ой))?\s*{_QUARTER_WORD}\s*(?:за\s*)?(?P<year>{_YEAR})(?!\d)",
+        re.I,
+    ),
     re.compile(rf"(?<![\w])q\s*(?P<quarter>[1-4])\s*[,./–-]?\s*(?P<year>{_YEAR})(?!\d)", re.I),
-    re.compile(rf"(?<!\d)(?P<year>{_YEAR})\s*(?:г(?:од(?:а)?|\.)?\s*)?[,/–-]?\s*(?P<quarter>{_Q})\s*{_QUARTER_WORD}(?!\w)", re.I),
+    re.compile(
+        rf"(?<!\d)(?P<year>{_YEAR})\s*(?:г(?:од(?:а)?|\.)?\s*)?[,/–-]?\s*(?P<quarter>{_Q})\s*{_QUARTER_WORD}(?!\w)",
+        re.I,
+    ),
     re.compile(rf"(?<!\d)(?P<year>{_YEAR})\s*[,/–-]?\s*q\s*(?P<quarter>[1-4])(?!\d)", re.I),
 ]
-_HALF_YEAR = re.compile(rf"(?<!\w)(?P<half>ii|i|[12])\s*(?:полугод(?:ие|ия|ии)|полуг\.?|п\.?\s*г\.?)\s*(?P<year>{_YEAR})(?!\d)", re.I)
+_HALF_YEAR = re.compile(
+    rf"(?<!\w)(?P<half>ii|i|[12])\s*(?:полугод(?:ие|ия|ии)|полуг\.?|п\.?\s*г\.?)\s*(?P<year>{_YEAR})(?!\d)",
+    re.I,
+)
 _ANNUAL = re.compile(rf"^(?:за\s*)?(?P<year>{_YEAR})(?:\s*г(?:од(?:а)?|\.)?)?[\s.]*$", re.I)
 _DATE = re.compile(r"(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})(?!\d)")
 
@@ -38,7 +48,14 @@ def _text(value):
 
 
 def _normalize_label(value):
-    return re.sub(r"\s+", " ", _text(value).translate(str.maketrans({"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III", "Ⅳ": "IV"})).replace("ё", "е").replace("\xa0", " ")).strip()
+    return re.sub(
+        r"\s+",
+        " ",
+        _text(value)
+        .translate(str.maketrans({"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III", "Ⅳ": "IV"}))
+        .replace("ё", "е")
+        .replace("\xa0", " "),
+    ).strip()
 
 
 def _date(value):
@@ -79,7 +96,11 @@ def _quarter_in_label(label):
 def _period_only(label):
     # Only consume a search query when its complete content is a period, never
     # remove business words from a query such as "вклады за I квартал 2024".
-    residue = re.sub(r"\b(?:за|год|года|г|квартал|квартала|кв|q[1-4]|iv|iii|ii|i)\b|[0-9\s,./–—-]", "", label.lower())
+    residue = re.sub(
+        r"\b(?:за|год|года|г|квартал|квартала|кв|q[1-4]|iv|iii|ii|i)\b|[0-9\s,./–—-]",
+        "",
+        label.lower(),
+    )
     return not residue.strip()
 
 
@@ -95,10 +116,11 @@ def normalize_period_filters(filters):
     mode = result.get("period_mode", "").lower()
     year = result.get("period_year") or result.get("year", "")
     quarter = result.get("period_quarter") or result.get("quarter", "")
-    previous_error=result.pop("_period_error", None)
-    if mode=="all":
-        year=quarter=""
-        for key in ("period_year","period_quarter","year","quarter","start","end"):result.pop(key,None)
+    previous_error = result.pop("_period_error", None)
+    if mode == "all":
+        year = quarter = ""
+        for key in ("period_year", "period_quarter", "year", "quarter", "start", "end"):
+            result.pop(key, None)
     period_text = _normalize_label(result.get("period", ""))
     if not period_text and not year and not quarter and mode in {"", "all"}:
         query = _normalize_label(result.get("q", ""))
@@ -114,9 +136,19 @@ def normalize_period_filters(filters):
         elif annual:
             year, mode = annual["year"], "year"
         elif period_text.lower() not in {"все", "все периоды", "all"}:
-            result["_period_error"] = "Период не распознан. Выберите год и квартал или задайте диапазон дат."
+            result["_period_error"] = (
+                "Период не распознан. Выберите год и квартал или задайте диапазон дат."
+            )
     if not mode or mode == "all":
-        mode = "quarter" if quarter else "year" if year else "date" if result.get("start") or result.get("end") else "all"
+        mode = (
+            "quarter"
+            if quarter
+            else "year"
+            if year
+            else "date"
+            if result.get("start") or result.get("end")
+            else "all"
+        )
     if mode not in {"quarter", "year", "date", "all"}:
         result["_period_error"] = "Неизвестный способ выбора периода."
         mode = "all"
@@ -145,10 +177,15 @@ def normalize_period_filters(filters):
         for key in ("start", "end"):
             if result.get(key) and _date(result[key]) is None:
                 result["_period_error"] = "Укажите даты в формате ГГГГ-ММ-ДД."
-        if _date(result.get("start")) and _date(result.get("end")) and _date(result["start"]) > _date(result["end"]):
+        if (
+            _date(result.get("start"))
+            and _date(result.get("end"))
+            and _date(result["start"]) > _date(result["end"])
+        ):
             result["_period_error"] = "Начало диапазона не может быть позже конца."
     result["period_mode"] = mode
-    if previous_error and not result.get("_period_error"):result["_period_error"]=previous_error
+    if previous_error and not result.get("_period_error"):
+        result["_period_error"] = previous_error
     return result
 
 
@@ -170,7 +207,16 @@ def classify_period(record):
         elif len(label_dates) == 1:
             start = end = label_dates[0]
     if start and end and start > end:
-        return {"year": None, "quarter": None, "kind": "ambiguous", "label": label, "start": actual_start, "end": actual_end, "sort_key": (999999999, 9, label), "qualification": "Начало исходного периода позже его окончания."}
+        return {
+            "year": None,
+            "quarter": None,
+            "kind": "ambiguous",
+            "label": label,
+            "start": actual_start,
+            "end": actual_end,
+            "sort_key": (999999999, 9, label),
+            "qualification": "Начало исходного периода позже его окончания.",
+        }
     kind = _get(record, "period_kind", _get(record, "metric_kind", "unknown"))
     stock = kind == "stock" or bool(re.search(r"(?:^|\s)на\s+\d{1,2}\.\d{1,2}\.\d{4}", label, re.I))
     declared = _quarter_in_label(label)
@@ -182,17 +228,29 @@ def classify_period(record):
     anchor = end or start
     if declared:
         year, quarter, match = declared
-        suffix = label[match.end():]
+        suffix = label[match.end() :]
         mixed = bool(re.search(rf"\s*/\s*{_YEAR}(?:\s*г(?:од(?:а)?|\.)?)?\s*$", suffix, re.I))
         classification = "mixed" if mixed else "quarter"
-        qualification = "Исходная подпись совмещает квартал и год; значение не разделено на два наблюдения." if mixed else ("Квартал определён по подписи источника; точная дата наблюдения не задана." if stock and not anchor else "")
+        qualification = (
+            "Исходная подпись совмещает квартал и год; значение не разделено на два наблюдения."
+            if mixed
+            else (
+                "Квартал определён по подписи источника; точная дата наблюдения не задана."
+                if stock and not anchor
+                else ""
+            )
+        )
     elif half:
         year, classification = int(half["year"]), "halfyear"
     elif annual and not (stock and anchor):
         year, classification = int(annual["year"]), "year"
     elif stock and anchor:
         # A balance "на 01.04" is the closing balance of Q1, not Q2.
-        calendar_date = anchor - timedelta(days=1) if anchor.day == 1 and anchor.month in (1, 4, 7, 10) else anchor
+        calendar_date = (
+            anchor - timedelta(days=1)
+            if anchor.day == 1 and anchor.month in (1, 4, 7, 10)
+            else anchor
+        )
         year, quarter = calendar_date.year, (calendar_date.month - 1) // 3 + 1
         classification = "stock"
         if calendar_date != anchor:
@@ -202,14 +260,22 @@ def classify_period(record):
         year = start.year if same_year else None
         if same_year and start == date(year, 1, 1) and end == date(year, 12, 31):
             classification = "year"
-        elif same_year and (start, end) in ((date(year, 1, 1), date(year, 6, 30)), (date(year, 7, 1), date(year, 12, 31))):
+        elif same_year and (start, end) in (
+            (date(year, 1, 1), date(year, 6, 30)),
+            (date(year, 7, 1), date(year, 12, 31)),
+        ):
             classification = "halfyear"
         else:
             same_quarter = same_year and (start.month - 1) // 3 == (end.month - 1) // 3
             quarter = (start.month - 1) // 3 + 1 if same_quarter else None
             if start == end:
                 classification = "day"
-            elif same_year and start.month == end.month and start.day == 1 and end.day == calendar.monthrange(end.year, end.month)[1]:
+            elif (
+                same_year
+                and start.month == end.month
+                and start.day == 1
+                and end.day == calendar.monthrange(end.year, end.month)[1]
+            ):
                 classification = "month"
             elif same_quarter and (start, end) == quarter_bounds(year, quarter):
                 classification = "quarter"
@@ -223,10 +289,27 @@ def classify_period(record):
     elif year and quarter:
         ordinal = quarter_bounds(year, quarter)[1].toordinal()
     elif year:
-        ordinal = date(year, 6 if half and half["half"].lower() in {"i", "1"} else 12, 30 if half and half["half"].lower() in {"i", "1"} else 31).toordinal()
+        ordinal = date(
+            year,
+            6 if half and half["half"].lower() in {"i", "1"} else 12,
+            30 if half and half["half"].lower() in {"i", "1"} else 31,
+        ).toordinal()
     else:
         ordinal = 999999999
-    return {"year": year, "quarter": quarter, "kind": classification, "label": label, "start": start, "end": end, "sort_key": (ordinal, {"year": 0, "halfyear": 1, "mixed": 2, "quarter": 3, "stock": 4}.get(classification, 5), label), "qualification": qualification}
+    return {
+        "year": year,
+        "quarter": quarter,
+        "kind": classification,
+        "label": label,
+        "start": start,
+        "end": end,
+        "sort_key": (
+            ordinal,
+            {"year": 0, "halfyear": 1, "mixed": 2, "quarter": 3, "stock": 4}.get(classification, 5),
+            label,
+        ),
+        "qualification": qualification,
+    }
 
 
 def matches_period(record, filters):
@@ -240,7 +323,9 @@ def matches_period(record, filters):
     if mode == "quarter":
         if period["kind"] in {"year", "halfyear", "ambiguous", "unknown"}:
             return False
-        return period["year"] == int(filters["period_year"]) and period["quarter"] == int(filters["period_quarter"])
+        return period["year"] == int(filters["period_year"]) and period["quarter"] == int(
+            filters["period_quarter"]
+        )
     if mode == "year":
         return period["year"] == int(filters["period_year"])
     start, end = period["start"], period["end"]
@@ -272,3 +357,16 @@ def period_label_for_filters(filters):
         start, end = _date(filters.get("start")), _date(filters.get("end"))
         return f"{start.strftime('%d.%m.%Y') if start else 'Начало не задано'} — {end.strftime('%d.%m.%Y') if end else 'Конец не задан'}"
     return "Все периоды"
+
+
+def calendar_fields(record):
+    """Materialize search keys without changing dates reported by a source."""
+    period = classify_period(record)
+    return {
+        "report_year": period["year"],
+        "report_quarter": None
+        if period["kind"] in {"year", "halfyear", "ambiguous", "unknown"}
+        else period["quarter"],
+        "range_start": period["start"] or period["end"],
+        "range_end": period["end"],
+    }

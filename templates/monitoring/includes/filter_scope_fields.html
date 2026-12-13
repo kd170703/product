@@ -1,0 +1,32 @@
+<label class="filter-field">
+  Тематический раздел
+  <select name="topic">
+    <option value="">Все темы</option>
+    {% for topic in topics %}
+      <option value="{{ topic.slug }}"
+              {% if filters.topic == topic.slug %}selected{% endif %}>{{ topic.name }}</option>
+    {% endfor %}
+  </select>
+</label>
+<label class="filter-field">
+  Территория
+  <input name="territory"
+         value="{{ filters.territory|default:'' }}"
+         placeholder="Все территории"
+         list="territories">
+</label>
+{% if respondent_groups or filters.group %}
+  <label class="filter-field">
+    Группа респондентов
+    <select name="group">
+      <option value="">Все группы</option>
+      {% if filters.group and filters.group not in respondent_groups %}
+        <option value="{{ filters.group }}" selected>{{ filters.group }}</option>
+      {% endif %}
+      {% for group in respondent_groups %}
+        <option value="{{ group }}"
+                {% if filters.group == group %}selected{% endif %}>{{ group }}</option>
+      {% endfor %}
+    </select>
+  </label>
+{% endif %}

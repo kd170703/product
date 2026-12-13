@@ -1,4 +1,5 @@
 """Meaningful first-version acceptance checks with synthetic values only."""
+
 from decimal import Decimal
 import io
 from pathlib import Path
@@ -15,7 +16,11 @@ from openpyxl import Workbook
 from monitoring.models import Indicator, Observation, ObservationVersion, ManualCorrection
 from monitoring.services.importer import create_preview, confirm_batch
 from monitoring.services.observations import (
-    apply_correction, resolve_correction, upsert_observation, validate_record, review_observation,
+    apply_correction,
+    resolve_correction,
+    upsert_observation,
+    validate_record,
+    review_observation,
 )
 from monitoring.services.selectors import display_number, filtered_observations, weighted_accuracy
 
@@ -25,9 +30,26 @@ class CoreDataTests(TestCase):
     def setUpTestData(cls):
         cls.viewer = get_user_model().objects.create_user("core-viewer")
         cls.editor = get_user_model().objects.create_user("core-editor")
-        cls.admin = get_user_model().objects.create_superuser("core-admin", password="synthetic-test-only")
-        cls.viewer.user_permissions.add(*Permission.objects.filter(content_type__app_label="monitoring", codename__startswith="view_"))
-        cls.editor.user_permissions.add(*Permission.objects.filter(content_type__app_label="monitoring", codename__in=["add_observation", "add_indicator", "change_indicator", "add_source", "change_source"]))
+        cls.admin = get_user_model().objects.create_superuser(
+            "core-admin", password="synthetic-test-only"
+        )
+        cls.viewer.user_permissions.add(
+            *Permission.objects.filter(
+                content_type__app_label="monitoring", codename__startswith="view_"
+            )
+        )
+        cls.editor.user_permissions.add(
+            *Permission.objects.filter(
+                content_type__app_label="monitoring",
+                codename__in=[
+                    "add_observation",
+                    "add_indicator",
+                    "change_indicator",
+                    "add_source",
+                    "change_source",
+                ],
+            )
+        )
 
     def setUp(self):
         self.tmp = TemporaryDirectory()
@@ -35,10 +57,27 @@ class CoreDataTests(TestCase):
         self.media = override_settings(MEDIA_ROOT=Path(self.tmp.name))
         self.media.enable()
         self.addCleanup(self.media.disable)
-        self.indicator = Indicator.objects.create(code="SYNTHETIC-CORE", name="Синтетический показатель", section="statistics", unit="ед.", period_kind="flow")
+        self.indicator = Indicator.objects.create(
+            code="SYNTHETIC-CORE",
+            name="Синтетический показатель",
+            section="statistics",
+            unit="ед.",
+            period_kind="flow",
+        )
 
     def record(self, **changes):
-        result = {"indicator_code": self.indicator.code, "value": "10", "data_state": "value", "unit": "ед.", "territory": "Тестовая территория", "period_label": "I квартал 2025", "period_start": "2025-01-01", "period_end": "2025-03-31", "period_kind": "flow", "provenance": {"url": "https://example.org/statistics.csv", "cell": "D3"}}
+        result = {
+            "indicator_code": self.indicator.code,
+            "value": "10",
+            "data_state": "value",
+            "unit": "ед.",
+            "territory": "Тестовая территория",
+            "period_label": "I квартал 2025",
+            "period_start": "2025-01-01",
+            "period_end": "2025-03-31",
+            "period_kind": "flow",
+            "provenance": {"url": "https://example.org/statistics.csv", "cell": "D3"},
+        }
         result.update(changes)
         return result
 
@@ -48,14 +87,42 @@ class CoreDataTests(TestCase):
         sheet = workbook.active
         sheet.title = "2 Блок - Статистика"
         sheet.append(["Синтетический реестр"])
-        sheet.append(["Тема", "Показатель", "Единица", "IV кв. 2024 / 2024", "Источник", "IV кв. 2025 / 2025", "Источник", "I кв. 2026", "Источник"])
-        sheet.append(["СБЕРЕЖЕНИЯ", "Синтетическая серия импорта", "ед.", value, "https://example.org/table.xlsx", 20, "https://example.org/table.xlsx", 30, "https://example.org/table.xlsx"])
+        sheet.append(
+            [
+                "Тема",
+                "Показатель",
+                "Единица",
+                "IV кв. 2024 / 2024",
+                "Источник",
+                "IV кв. 2025 / 2025",
+                "Источник",
+                "I кв. 2026",
+                "Источник",
+            ]
+        )
+        sheet.append(
+            [
+                "СБЕРЕЖЕНИЯ",
+                "Синтетическая серия импорта",
+                "ед.",
+                value,
+                "https://example.org/table.xlsx",
+                20,
+                "https://example.org/table.xlsx",
+                30,
+                "https://example.org/table.xlsx",
+            ]
+        )
         result = io.BytesIO()
         workbook.save(result)
         return result.getvalue()
 
     def import_workbook(self, content):
-        upload = SimpleUploadedFile("synthetic-registry.xlsx", content, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        upload = SimpleUploadedFile(
+            "synthetic-registry.xlsx",
+            content,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
         batch = create_preview(upload, self.editor)
         self.assertEqual(batch.preview["errors"], [])
         return batch, confirm_batch(batch, self.editor)
@@ -75,20 +142,23 @@ class CoreDataTests(TestCase):
         self.assertEqual(confirm_batch(second_batch, self.editor), second)
 
     def test_same_source_after_manual_review_does_not_erase_review_or_create_version(self):
-        obs,_=upsert_observation(self.record(status="pending"),method="auto")
-        reviewed=review_observation(obs,"Проверено по первоисточнику",self.editor)
-        _,changed=upsert_observation(self.record(status="pending"),method="auto")
+        obs, _ = upsert_observation(self.record(status="pending"), method="auto")
+        reviewed = review_observation(obs, "Проверено по первоисточнику", self.editor)
+        _, changed = upsert_observation(self.record(status="pending"), method="auto")
         obs.refresh_from_db()
         self.assertFalse(changed)
-        self.assertEqual(obs.current_version_id,reviewed.pk)
-        self.assertEqual(obs.current_version.status,"verified")
-        self.assertEqual(obs.versions.count(),2)
+        self.assertEqual(obs.current_version_id, reviewed.pk)
+        self.assertEqual(obs.current_version.status, "verified")
+        self.assertEqual(obs.versions.count(), 2)
 
     def test_conflicting_duplicate_dimensions_block_preview(self):
         from monitoring.services.importer import validate_preview
-        payload=validate_preview({"observations":[self.record(value="10"),self.record(value="11")]})
-        self.assertEqual(len(payload["errors"]),1)
-        self.assertIn("Повторяющиеся измерения",payload["errors"][0]["message"])
+
+        payload = validate_preview(
+            {"observations": [self.record(value="10"), self.record(value="11")]}
+        )
+        self.assertEqual(len(payload["errors"]), 1)
+        self.assertIn("Повторяющиеся измерения", payload["errors"][0]["message"])
 
     def test_revised_publication_creates_version_and_preserves_original(self):
         self.import_workbook(self.workbook(10))
@@ -103,7 +173,9 @@ class CoreDataTests(TestCase):
 
     def test_automatic_revision_preserves_manual_choice_until_explicit_resolution(self):
         obs, _ = upsert_observation(self.record(), method="auto")
-        correction = apply_correction(obs, "13", "value", "Подтверждено первичным документом", self.editor)
+        correction = apply_correction(
+            obs, "13", "value", "Подтверждено первичным документом", self.editor
+        )
         upsert_observation(self.record(value="11"), method="auto")
         correction.refresh_from_db()
         self.assertTrue(correction.active)
@@ -112,14 +184,18 @@ class CoreDataTests(TestCase):
         self.assertEqual(Decimal(row["value"]), Decimal("13"))
         self.assertEqual(Decimal(row["original_value"]), Decimal("11"))
         self.assertEqual(row["status"], "conflict")
-        resolve_correction(correction, "correction", "Оставить подтвержденную поправку", self.editor)
+        resolve_correction(
+            correction, "correction", "Оставить подтвержденную поправку", self.editor
+        )
         correction.refresh_from_db()
         self.assertTrue(correction.active)
         self.assertFalse(correction.conflict)
         upsert_observation(self.record(value="14"), method="auto")
         correction.refresh_from_db()
         self.assertTrue(correction.conflict)
-        resolve_correction(correction, "source", "Принять исправленный первичный источник", self.editor)
+        resolve_correction(
+            correction, "source", "Принять исправленный первичный источник", self.editor
+        )
         row = filtered_observations({"indicator": self.indicator.code})[0]
         self.assertFalse(row["has_correction"])
         self.assertEqual(Decimal(row["value"]), Decimal("14"))
@@ -132,8 +208,20 @@ class CoreDataTests(TestCase):
             ("II квартал", "2025-04-01", "2025-06-30", None, "missing"),
             ("III квартал", "2025-07-01", "2025-09-30", None, "na"),
         ]:
-            upsert_observation(self.record(period_label=period, period_start=start, period_end=end, value=value, data_state=state), method="auto")
-        rows = {row["data_state"]: row for row in filtered_observations({"indicator": self.indicator.code})}
+            upsert_observation(
+                self.record(
+                    period_label=period,
+                    period_start=start,
+                    period_end=end,
+                    value=value,
+                    data_state=state,
+                ),
+                method="auto",
+            )
+        rows = {
+            row["data_state"]: row
+            for row in filtered_observations({"indicator": self.indicator.code})
+        }
         self.assertEqual(rows["value"]["value_display"], "0")
         self.assertEqual(rows["missing"]["value_display"], "Нет данных")
         self.assertEqual(rows["na"]["value_display"], "Неприменимо")
@@ -171,12 +259,27 @@ class CoreDataTests(TestCase):
 
 class AccuracyAndDisplayTests(TestCase):
     def row(self, code="Q1", numerator="2", denominator="10", **changes):
-        result = {"section": "fintest", "data_state": "value", "status": "verified", "indicator_code": code, "question_version_id": 1, "territory": "Тестовая территория", "group": "Все", "answer": "Доля верных", "period_start": "2025-01-01", "period_end": "2025-03-31", "numerator": numerator, "denominator": denominator}
+        result = {
+            "section": "fintest",
+            "data_state": "value",
+            "status": "verified",
+            "indicator_code": code,
+            "question_version_id": 1,
+            "territory": "Тестовая территория",
+            "group": "Все",
+            "answer": "Доля верных",
+            "period_start": "2025-01-01",
+            "period_end": "2025-03-31",
+            "numerator": numerator,
+            "denominator": denominator,
+        }
         result.update(changes)
         return result
 
     def test_exact_result_uses_sum_of_counts_rather_than_average_percentages(self):
-        result = weighted_accuracy([self.row(), self.row(code="Q2", numerator="90", denominator="100")])
+        result = weighted_accuracy(
+            [self.row(), self.row(code="Q2", numerator="90", denominator="100")]
+        )
         self.assertEqual(Decimal(result["value"]), Decimal("92") / Decimal("110") * 100)
         self.assertEqual(Decimal(result["numerator"]), Decimal("92"))
         self.assertEqual(Decimal(result["denominator"]), Decimal("110"))
@@ -200,7 +303,10 @@ class AccuracyAndDisplayTests(TestCase):
         self.assertIsNone(result["value"])
 
     def test_incompatible_populations_are_not_pooled(self):
-        for altered in [self.row(code="Q2", territory="Другая территория"), self.row(code="Q2", group="Возраст 18–25")]:
+        for altered in [
+            self.row(code="Q2", territory="Другая территория"),
+            self.row(code="Q2", group="Возраст 18–25"),
+        ]:
             with self.subTest(altered=altered):
                 result = weighted_accuracy([self.row(), altered])
                 self.assertIsNone(result["value"])
