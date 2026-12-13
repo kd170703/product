@@ -196,6 +196,7 @@ def _filters_description(filters):
         "period_start": "Начало периода",
         "period_end": "Конец периода",
         "territory": "Территория",
+        "group": "Группа респондентов",
         "topic": "Тема",
         "section": "Раздел",
         "q": "Поиск",
@@ -285,7 +286,11 @@ def _chart_png(rows, chart_type="auto"):
         or source_location(first)
         or "Источник не указан"
     )
-    caption = f"{spec.get('unit', first['unit'])} · {spec.get('territory', first['territory'])} · {period_text}\nИсточник: {source_text}"
+    context = [spec["unit"], spec["territory"]]
+    if spec.get("group"):
+        context.append(f"Группа: {spec['group']}")
+    context.append(period_text)
+    caption = " · ".join(filter(None, context)) + f"\nИсточник: {source_text}"
     caption_lines = [
         line for paragraph in caption.splitlines() for line in textwrap.wrap(paragraph, 135)
     ]
@@ -695,6 +700,8 @@ def render_docx(rows, filters=None, metadata=None):
             for group in _indicator_groups(section_rows):
                 first = group[0]
                 doc.add_paragraph(first["indicator_name"], style="Heading 3")
+                if first["group"]:
+                    doc.add_paragraph(f"Группа: {first['group']}")
                 for row in sorted(group, key=_period_key):
                     doc.add_paragraph(
                         f"{row['period_label']} · {row['territory']} — {_value_with_unit(row)}"

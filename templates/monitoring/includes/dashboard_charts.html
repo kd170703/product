@@ -41,17 +41,23 @@
               <h3>{{ chart.title }}</h3>
               {% if chart.unit %}<span class="unit-label">{{ chart.unit }}</span>{% endif %}
             </div>
-            {% if chart.territory or chart.period %}
+            {% if chart.territory or chart.group or chart.period %}
               <p class="chart-context">
                 {{ chart.territory }}
-                {% if chart.territory and chart.period %}·{% endif %}
-                {{ chart.period_summary|default:chart.period }}
+                {% if chart.group %}
+                  {% if chart.territory %}·{% endif %}
+                  Группа: {{ chart.group }}
+                {% endif %}
+                {% if chart.period %}
+                  {% if chart.territory or chart.group %}·{% endif %}
+                  {{ chart.period_summary|default:chart.period }}
+                {% endif %}
               </p>
             {% endif %}
             <div class="chart-container"
                  data-chart-index="{{ forloop.counter0 }}"
                  role="group"
-                 aria-label="{{ chart.title }}{% if chart.unit %}. Единицы: {{ chart.unit }}{% endif %}">
+                 aria-label="{{ chart.title }}{% if chart.unit %}. Единицы: {{ chart.unit }}{% endif %}{% if chart.group %}. Группа: {{ chart.group }}{% endif %}">
             </div>
             <div class="chart-meta">
               {% if chart.notes %}<p class="chart-note">{{ chart.notes }}</p>{% endif %}

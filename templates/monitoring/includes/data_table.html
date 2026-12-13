@@ -31,7 +31,7 @@
                      name="observation_ids"
                      value="{{ row.id }}"
                      id="select-observation-{{ row.id }}"
-                     aria-label="Выбрать: {{ row.indicator_name }}{% if row.answer %} · {{ row.answer }}{% endif %} · {{ row.period_label }}">
+                     aria-label="Выбрать: {{ row.indicator_name }}{% if row.answer %} · {{ row.answer }}{% endif %}{% if row.group %} · {{ row.group }}{% endif %} · {{ row.period_label }}">
               <span class="sr-only">Выбрать запись</span>
             </label>
           </td>

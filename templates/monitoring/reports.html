@@ -135,6 +135,14 @@
                   {{ report.territory|default:'Все территории' }}
                 </dd>
               </div>
+              {% if report.filters.group %}
+                <div>
+                  <dt>Группа респондентов</dt>
+                  <dd>
+                    {{ report.filters.group }}
+                  </dd>
+                </div>
+              {% endif %}
               <div>
                 <dt>Автор</dt>
                 <dd>

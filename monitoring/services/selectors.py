@@ -31,6 +31,8 @@ def observation_queryset(filters, section=None, *, observation_ids=None):
         qs = qs.filter(indicator__topics__slug=filters["topic"])
     if filters.get("territory"):
         qs = qs.filter(territory=filters["territory"])
+    if filters.get("group"):
+        qs = qs.filter(group=filters["group"])
     if filters.get("indicator"):
         qs = qs.filter(indicator__code=filters["indicator"])
     if filters.get("q"):
@@ -381,10 +383,12 @@ def dashboard_payload(filters, section=None, *, page_number=None, chart_number=N
     totals = dict(statuses.order_by().values_list("quality").annotate(total=Count("pk")))
     selection = statuses.filter(quality=quality) if quality in QUALITY else base
     awaiting = []
+    # Quarterly expectations apply to the indicator, not to individual respondent groups.
     if (
         filters["period_mode"] == "quarter"
         and not filters.get("_period_error")
         and not filters.get("q")
+        and not filters.get("group")
     ):
         expected = Indicator.objects.filter(is_active=True, quarterly_expected=True)
         for key, field in (

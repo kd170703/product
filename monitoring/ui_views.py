@@ -88,6 +88,7 @@ def _filters(data):
         "quality",
         "topic",
         "territory",
+        "group",
         "start",
         "end",
         "section",
@@ -121,6 +122,11 @@ def _filter_context(filters):
         ),
         "topics": Topic.objects.all(),
         "period_years": sorted(years, reverse=True),
+        "respondent_groups": observation_queryset({}, filters.get("section"))
+        .exclude(group="")
+        .values_list("group", flat=True)
+        .order_by("group")
+        .distinct(),
         "territories": Observation.objects.filter(indicator__is_active=True)
         .values_list("territory", flat=True)
         .distinct()

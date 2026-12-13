@@ -15,3 +15,18 @@
          placeholder="Все территории"
          list="territories">
 </label>
+{% if respondent_groups or filters.group %}
+  <label class="filter-field">
+    Группа респондентов
+    <select name="group">
+      <option value="">Все группы</option>
+      {% if filters.group and filters.group not in respondent_groups %}
+        <option value="{{ filters.group }}" selected>{{ filters.group }}</option>
+      {% endif %}
+      {% for group in respondent_groups %}
+        <option value="{{ group }}"
+                {% if filters.group == group %}selected{% endif %}>{{ group }}</option>
+      {% endfor %}
+    </select>
+  </label>
+{% endif %}

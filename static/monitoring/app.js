@@ -288,6 +288,7 @@
       chart.title,
       chart.unit && `Единицы: ${chart.unit}`,
       chart.territory && `Территория: ${chart.territory}`,
+      chart.group && `Группа: ${chart.group}`,
       (chart.period_summary || chart.period) && `Период: ${chart.period_summary || chart.period}`,
       `Источник: ${chart.source_name || 'исходный реестр'}`,
     ]
@@ -873,7 +874,11 @@
     heading.append(htmlElement('h3', '', chart.title));
     if (chart.unit) heading.append(htmlElement('span', 'unit-label', chart.unit));
     card.append(heading);
-    const context = [chart.territory, chart.period_summary || chart.period].filter(Boolean);
+    const context = [
+      chart.territory,
+      chart.group && `Группа: ${chart.group}`,
+      chart.period_summary || chart.period,
+    ].filter(Boolean);
     if (context.length) card.append(htmlElement('p', 'chart-context', context.join(' · ')));
     const container = htmlElement('div', 'chart-container');
     card.append(container);

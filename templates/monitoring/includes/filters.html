@@ -25,8 +25,14 @@
       {% include "monitoring/includes/filter_period_fields.html" %}
       <div class="dashboard-filter-options">
         <details class="dashboard-filter-details"
-                 {% if filters.topic or filters.territory %}open{% endif %}>
-          <summary>{{ filters.territory|default:'Тема и территория' }}</summary>
+                 {% if filters.topic or filters.territory or filters.group %}open{% endif %}>
+          <summary>
+            {% if respondent_groups or filters.group %}
+              Тема, территория и группа
+            {% else %}
+              Тема и территория
+            {% endif %}
+          </summary>
           <div class="dashboard-filter-scope">
             {% include "monitoring/includes/filter_scope_fields.html" %}
           </div>
