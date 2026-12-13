@@ -25,7 +25,7 @@ from monitoring.models import (
     QuestionVersion,
     DataIssue,
 )
-from .observations import require_editor, write_observations, validate_record
+from .observations import QuestionVersions, require_editor, write_observations, validate_record
 from .registry_parser import parse_registry
 
 logger = logging.getLogger(__name__)
@@ -94,6 +94,13 @@ def validate_preview(payload):
             )
     proposed = {i.get("key") or i.get("code"): i for i in payload.get("indicators", [])}
     known = indicator_map(payload)
+    versions = QuestionVersions(known)
+    try:
+        versions.include_definitions(payload.get("questions", []))
+    except ValidationError as exc:
+        payload["errors"].append({"row": 0, "message": exc.message})
+    except (KeyError, TypeError, AttributeError):
+        payload["errors"].append({"row": 0, "message": "Проверьте структуру описаний вопросов."})
     for n, raw in enumerate(payload["observations"], 1):
         try:
             code = raw.get("indicator_code") or raw.get("indicator_key")
@@ -109,6 +116,10 @@ def validate_preview(payload):
             if code and indicator is None:
                 raise ValidationError(f"Неизвестный показатель: {code}")
             checked = validate_record({**raw, "unit": raw.get("unit") or "Не уточнено"}, indicator)
+            number, _ = versions.resolve(checked)
+            if number is not None:
+                # A newer edition may be created between preview and confirmation.
+                payload["observations"][n - 1] = {**raw, "question_version": number}
             dimensions = (
                 checked["indicator_code"],
                 checked["territory"],
@@ -120,7 +131,7 @@ def validate_preview(payload):
                 checked["period_kind"],
                 str(raw.get("group") or ""),
                 str(raw.get("answer") or ""),
-                str(raw.get("question_version_id") or raw.get("question_version") or ""),
+                number,
                 str(raw.get("study_key") or raw.get("wave_id") or ""),
             )
             if dimensions in seen_dimensions:

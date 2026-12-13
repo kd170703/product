@@ -286,6 +286,11 @@ def _record(config, value, start, end=None, kind="flow", label="", provenance=No
         "answer": "",
         "numerator": None,
         "denominator": None,
+        **{
+            key: config[key]
+            for key in ("question_version", "question_version_id")
+            if config.get(key) is not None
+        },
         "provenance": provenance or {},
         **extra,
     }
@@ -508,7 +513,7 @@ def _mapped_rows(rows, config):
             merged.get("period_label", ""),
             provenance,
         )
-        for key in ("group", "answer", "question_version", "base"):
+        for key in ("group", "answer", "base"):
             if record.get(key) is not None:
                 r[key] = str(record[key])
         for key in ("numerator", "denominator"):
@@ -544,6 +549,7 @@ def _validate_records(records, config):
                 "group",
                 "answer",
                 "question_version",
+                "question_version_id",
             )
         )
         if key in seen:

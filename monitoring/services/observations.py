@@ -119,23 +119,89 @@ def _hash(obj):
     ).hexdigest()
 
 
-def _prepare(record, indicator, question_version, answer_option, wave_for):
+def _positive_number(value, field):
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return None
+    number = int(text) if text.isdecimal() and len(text) <= 19 else 0
+    if number < 1:
+        raise ValidationError(f"Поле {field} должно содержать целое положительное число.")
+    return number
+
+
+class QuestionVersions:
+    """Resolve the same indicator-scoped edition for preview, duplicates and storage."""
+
+    def __init__(self, indicators):
+        codes = {i.question.pk: i.code for i in indicators.values() if hasattr(i, "question")}
+        self.by_id = {}
+        self.by_number = {}
+        # Only previews use file-local keys. Writers receive the resolved database ID.
+        self.by_key = None
+        self.latest = {}
+        versions = QuestionVersion.objects.filter(question_id__in=codes).values_list(
+            "question_id", "version", "pk"
+        )
+        for question_id, number, pk in versions:
+            code = codes[question_id]
+            self.by_number[code, number] = pk
+            self.by_id[pk] = (code, number)
+            self.latest[code] = max(number, self.latest.get(code, 0))
+
+    def include_definitions(self, definitions):
+        """The registry can declare editions that receive a database ID on confirmation."""
+        self.by_key = {}
+        for question in definitions:
+            number = _positive_number(question.get("version", 1), "version")
+            if number is None or number > 2147483647:
+                raise ValidationError("Неверный номер версии вопроса.")
+            code = question["indicator_key"]
+            edition = (code, number)
+            key = question["key"]
+            if key in self.by_key and self.by_key[key] != edition:
+                raise ValidationError("Один ключ указывает на разные версии вопроса.")
+            self.by_key[key] = edition
+            self.by_number.setdefault(edition, None)
+            self.latest[code] = max(number, self.latest.get(code, 0))
+
+    def resolve(self, row):
+        code = row["indicator_code"]
+        number = _positive_number(row.get("question_version"), "question_version")
+        pk = _positive_number(row.get("question_version_id"), "question_version_id")
+        if pk is not None:
+            if pk not in self.by_id or self.by_id[pk][0] != code:
+                raise ValidationError(f"Для показателя «{code}» нет версии вопроса с ID {pk}.")
+            if number is not None and (code, number) != self.by_id[pk]:
+                raise ValidationError("Номер и ID версии вопроса не совпадают.")
+            number = self.by_id[pk][1]
+        key = row.get("question_key")
+        if key and self.by_key is not None:
+            if key not in self.by_key:
+                raise ValidationError("Ключ вопроса отсутствует в описаниях файла.")
+            proposed = self.by_key[key]
+            if proposed[0] != code or (number is not None and proposed[1] != number):
+                raise ValidationError("Ключ вопроса не соответствует показателю или версии.")
+            number = proposed[1]
+        if number is None:
+            number = self.latest.get(code)
+        if number is not None and (code, number) not in self.by_number:
+            raise ValidationError(f"Для показателя «{code}» нет версии вопроса № {number}.")
+        return number, self.by_number.get((code, number))
+
+
+def _prepare(record, indicator, question_versions, answer_option, wave_for):
     r = validate_record(record, indicator)
-    qv = None
-    if r.get("question_version_id"):
-        qv = question_version(indicator.pk, r["question_version_id"])
-    elif hasattr(indicator, "question"):
-        qv = question_version(indicator.pk, None)
+    _, version_id = question_versions.resolve(r)
     option = None
     answer = str(r.get("answer") or "")[:1500]
-    if qv and answer:
-        option = answer_option(qv.pk, answer)
+    if version_id and answer:
+        option = answer_option(version_id, answer)
     wave = None
     if r.get("wave_id"):
         wave = wave_for(r["wave_id"])
     dim = {
         "indicator": indicator.pk,
-        "question_version": qv.pk if qv else None,
+        "question_version": version_id,
         "option": option.pk if option else answer,
         "wave": wave.pk if wave else None,
         "territory": r["territory"],
@@ -152,7 +218,7 @@ def _prepare(record, indicator, question_version, answer_option, wave_for):
         _hash(dim),
         {
             "indicator": indicator,
-            "question_version": qv,
+            "question_version_id": version_id,
             "answer_option": option,
             "wave": wave,
             "territory": r["territory"],
@@ -265,10 +331,7 @@ def write_observations(records, indicators, publication=None, user=None, method=
     if method in ("manual", "gpt"):
         require_editor(user)
 
-    @lru_cache(maxsize=2048)
-    def question_version(indicator_id, version_id):
-        versions = QuestionVersion.objects.filter(question__indicator_id=indicator_id)
-        return versions.get(pk=version_id) if version_id else versions.order_by("-version").first()
+    question_versions = QuestionVersions(indicators)
 
     @lru_cache(maxsize=2048)
     def answer_option(version_id, answer):
@@ -292,7 +355,7 @@ def write_observations(records, indicators, publication=None, user=None, method=
             if not indicator.is_active:
                 raise ValidationError("Показатель удалён из активного реестра.")
             key, defaults, row = _prepare(
-                record, indicator, question_version, answer_option, wave_for
+                record, indicator, question_versions, answer_option, wave_for
             )
             if key in seen:
                 raise ValidationError(
