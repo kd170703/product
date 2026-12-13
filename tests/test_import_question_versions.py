@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.urls import reverse
 
 from monitoring.models import (
     ImportBatch,
@@ -78,6 +79,10 @@ class ImportQuestionVersionTests(TestCase):
             self.assertEqual(process_next_import(), batch.pk)
             batch.refresh_from_db()
             self.assertEqual(batch.preview["errors"], [])
+            self.client.force_login(self.editor)
+            preview = self.client.get(reverse("monitoring:import_detail", args=[batch.pk]))
+            self.assertContains(preview, "Версия вопроса № 1")
+            self.assertContains(preview, "Версия вопроса № 2")
             self.assertTrue(queue_confirmation(batch, self.editor))
             self.assertEqual(process_next_import(), batch.pk)
             batch.refresh_from_db()
