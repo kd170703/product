@@ -31,6 +31,23 @@
       </div>
     </header>
 
+    {% if latest_values %}
+      <section class="latest" aria-labelledby="latest-title">
+        <h2 id="latest-title">Москва · последние проверенные значения</h2>
+        <div class="latest-values">
+          {% for item in latest_values %}
+            <a href="{% url 'monitoring:observation_detail' item.id %}">
+              <span>{{ item.title }}</span>
+              <span class="latest-number"><strong>{{ item.value_display }}</strong> {{ item.unit }}</span>
+              <small>{{ item.period_label }}
+                {% if item.has_correction %}· Ручная поправка{% endif %}
+              </small>
+            </a>
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
+
     {% include 'monitoring/includes/filters.html' with compact_filters=True %}
 
     {% if limitation %}<p class="notice notice-info dashboard-notice">{{ limitation }}</p>{% endif %}

@@ -4,7 +4,8 @@ from django.db.models import Q, Prefetch, FilteredRelation
 from monitoring.models import Observation, ManualCorrection, Methodology, Indicator
 from .periods import normalize_period_filters, _date
 from .charts import chart_groups, chart_order, render_chart_groups
-from .presentation import clean_public_data, format_source_location
+from .presentation import clean_public_data, format_source_location, friendly_period
+from .reporting_series import OVERVIEW
 
 
 def display_number(value):
@@ -72,7 +73,7 @@ def with_unit_conflict(qs):
     from django.db.models import F
 
     return with_quality(qs).annotate(
-        unit_conflict=Q(applied__data_state="value")
+        unit_conflict=Q(applied__pk__isnull=False, applied__data_state="value")
         & ~Q(applied__based_on__unit=F("current_version__unit"))
     )
 
@@ -345,7 +346,7 @@ def chart_rows(qs):
             "territory": entry["territory"],
             "period_start": entry["period_start"].isoformat() if entry["period_start"] else None,
             "period_end": entry["period_end"].isoformat() if entry["period_end"] else None,
-            "period_label": entry["period_label"],
+            "period_label": friendly_period(entry["period_label"]),
             "period_kind": entry["period_kind"],
             "group": entry["group"],
             "answer": entry["answer"],
@@ -382,6 +383,42 @@ def chart_gallery(points, chart_number):
         ]
     )
     return {"chart_page": page, "charts": page.object_list}
+
+
+def latest_overview():
+    """One verified Moscow value per headline series, irrespective of its cadence."""
+    from django.db.models import F
+
+    series = Q()
+    for code, (source, _) in OVERVIEW.items():
+        series |= Q(indicator__code=code, indicator__source__bootstrap_key=source)
+    latest = (
+        with_unit_conflict(observation_queryset({}, section="statistics"))
+        .filter(
+            series,
+            territory="Москва",
+            group="",
+            answer="",
+            period_end__isnull=False,
+            current_version__publication__source_id=F("indicator__source_id"),
+            current_version__publication__url__startswith="https://",
+            quality="verified",
+            effective_state="value",
+            unit_conflict=False,
+        )
+        .order_by("indicator__code", "-period_end", "-pk")
+        .distinct("indicator__code")
+    )
+    rows = {r["indicator_code"]: r for r in serialize_observations(detailed(latest))}
+    return [
+        {
+            **rows[code],
+            "title": title,
+            "period_label": friendly_period(rows[code]["period_label"]),
+        }
+        for code, (_, title) in OVERVIEW.items()
+        if code in rows
+    ]
 
 
 def dashboard_payload(filters, section=None, *, page_number=None, chart_number=None):
@@ -421,6 +458,8 @@ def dashboard_payload(filters, section=None, *, page_number=None, chart_number=N
         )
     page = Paginator(detailed(selection), 50).get_page(page_number)
     rows = serialize_observations(page.object_list)
+    for row in rows:
+        row["period_label"] = friendly_period(row["period_label"])
     page.object_list = rows
     # A register page needs only its 50 observations. Keep the small-selection
     # fallback and explicit chart pagination available without JavaScript.

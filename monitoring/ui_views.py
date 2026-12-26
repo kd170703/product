@@ -49,6 +49,7 @@ from .services.selectors import (
     chart_gallery,
     chart_rows,
     dashboard_payload,
+    latest_overview,
     observation_queryset,
     with_unit_conflict,
     QUALITY,
@@ -193,6 +194,8 @@ def dashboard(request, section=None):
     }
     if not rows and not section and not context["dashboard_has_filters"]:
         context["has_official_sources"] = bool(_official_sources())
+    if rows and section in (None, "statistics") and not context["dashboard_has_filters"]:
+        context["latest_values"] = latest_overview()
     if section == "fintest":
         accuracy = payload.get("accuracy", {})
         context["limitation"] = accuracy.get("limitation") or (

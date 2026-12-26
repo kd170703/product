@@ -20,6 +20,7 @@ from monitoring.services.adapters import (
     parse_file,
 )
 from monitoring.services.reporting_series import FNS, CARDS
+from monitoring.services.selectors import latest_overview
 from monitoring.services.workers import claim_run, enqueue_source, execute_run
 
 
@@ -37,18 +38,23 @@ def fns_book(year, value, changes=None):
     sheet = book.create_sheet("Раздел 3" if old else "Раздел 2")
     sheet["A1"] = "Сведения о представлении налоговых вычетов в упрощенном порядке"
     label = (
-        "Социальные налоговые вычеты по пп. 2, 3, 4 и 7 ст. 219, "
-        "предоставленные в соответствии со статьей 221.1 НК РФ в упрощенном порядке"
+        "Социальные налоговые вычеты по пп. 2, 3 (за исключением стоимости лекарственных "
+        "препаратов), 4 и 7 п. 1 ст. 219 НК РФ"
     )
     if old:
         sheet["D3"], sheet["E3"] = "Код строки", f"По доходам {year} года"
-        sheet["A9"] = "Количество налогоплательщиков, которым предоставлены " + label + " (чел.)"
+        sheet["A9"] = (
+            "Количество налогоплательщиков, которым по статье 221.1 предоставлены "
+            + label
+            + " в упрощенном порядке (чел.)"
+        )
         sheet["D9"], sheet["E9"] = 3050, value
     else:
         sheet["A1"] = sheet["A1"].value + f" по доходам {year} года"
         sheet["B3"] = "Код строки"
         sheet["C3"] = "Количество налогоплательщиков, которым предоставлены налоговые вычеты (чел.)"
-        sheet["A7"], sheet["B7"], sheet["C7"], sheet["D7"] = label, 3050, value, 999999
+        sheet["A7"] = label + ", предоставленные по статье 221.1 в упрощенном порядке"
+        sheet["B7"], sheet["C7"], sheet["D7"] = 3050, value, 999999
     for cell, new_value in (changes or {}).items():
         if cell.startswith("cover."):
             cover[cell.split(".")[1]] = new_value
@@ -98,6 +104,12 @@ class ReportingSeriesTests(TestCase):
             {"cover.D13": "Московская область"},
             {"cover.F8": "5-НДФЛ"},
             {"A7": "Заявившие вычеты"},
+            {
+                "A7": "Социальные налоговые вычеты по пп. 2, 3, 4 и 7 п. 1 ст. 219 НК РФ, предоставленные по статье 221.1 в упрощенном порядке"
+            },
+            {
+                "A7": "Социальные налоговые вычеты по пп. 2, 3 (за исключением стоимости лекарственных препаратов), 4, 5 и 7 п. 1 ст. 219, предоставленные по статье 221.1 в упрощенном порядке"
+            },
             {"B7": 1050},
             {"C3": "Сумма в тыс. руб."},
             {"B8": 3050},
@@ -219,6 +231,13 @@ class ReportingSeriesTests(TestCase):
         self.assertEqual(ObservationVersion.objects.count(), 3)
         current = Observation.objects.get(period_start=date(2025, 1, 1)).current_version
         self.assertEqual((current.value, current.publication_date), (9, date(2026, 2, 10)))
+
+        self.assertEqual([x["value_display"] for x in latest_overview()], ["9"])
+        current.status = "pending"
+        current.save(update_fields=["status"])
+        self.assertEqual([x["value_display"] for x in latest_overview()], ["7"])
+        Indicator.objects.filter(source=source).update(is_active=False)
+        self.assertEqual(latest_overview(), [])
 
     def test_explicit_upgrade_only_changes_original_unused_templates(self):
         from monitoring.management.commands.bootstrap import LEGACY_MAPPINGS

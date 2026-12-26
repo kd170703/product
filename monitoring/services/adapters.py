@@ -591,6 +591,17 @@ def _fns_simplified(path, config):
             raise AdapterError("В разделе упрощённых вычетов нужна одна строка с кодом 3050.")
         row = matches[0]
         label = _norm(sheet[f"A{row}"].value)
+        # Both published formats cover the same subparagraphs of Article 219.
+        # A changed list or dropped exclusion would silently change the population.
+        references = re.findall(r"\d+(?:\.\d+)?", label)
+        scope = ["2", "3", "4", "7", "1", "219"]
+        expected = ["221.1", *scope] if old else [*scope, "221.1"]
+        if (
+            references != expected
+            or "за исключением" not in label
+            or "стоимости лекарственных препаратов" not in label
+        ):
+            raise AdapterError("Изменился состав социальных вычетов в строке 3050 формы 5-ДДК.")
         if not all(
             token in label
             for token in (

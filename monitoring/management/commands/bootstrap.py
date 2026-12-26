@@ -6,12 +6,18 @@ from django.db.models import Q
 from monitoring.models import Indicator, Methodology, Source, Topic
 from monitoring.services.adapters import PILOT_SOURCES
 from monitoring.services.registry_parser import TOPICS
-from monitoring.services.reporting_series import CARDS, CARDS_PROFILE, FNS, FNS_PROFILE
+from monitoring.services.reporting_series import (
+    CARDS,
+    CARDS_PROFILE,
+    DEPOSITS_CODE,
+    FNS,
+    FNS_PROFILE,
+)
 from monitoring.services.workers import next_due
 
 PILOT_INDICATORS = {
     "cbr_deposits": (
-        "statistics-1b7998ed9bdc00979be2",
+        DEPOSITS_CODE,
         "Объём вкладов физических лиц без учёта счетов эскроу",
         "savings",
     ),
