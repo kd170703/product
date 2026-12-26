@@ -3,6 +3,17 @@
 import re
 
 
+def friendly_period(label):
+    """Localize the adapter's ISO stock caption, preserving free-form source text."""
+    return re.sub(r"^На (\d{4})-(\d{2})-(\d{2})$", r"На \3.\2.\1", str(label or ""))
+
+
+def grouped_number(text):
+    """Keep number groups together without rounding or converting through float."""
+    whole, sep, fraction = text.partition(",")
+    return re.sub(r"(?<=\d)(?=(\d{3})+$)", "\u00a0", whole) + sep + fraction
+
+
 def clean_public_text(value):
     if not isinstance(value, str):
         return value

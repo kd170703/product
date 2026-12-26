@@ -7,10 +7,11 @@ or system fonts are used. The complete observations stay in the editable table.
 from __future__ import annotations
 
 import math
-import re
 from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
+
+from .presentation import grouped_number
 
 FONT = Path(__file__).resolve().parents[2] / "static" / "monitoring" / "fonts" / "GolosText.ttf"
 WIDTH = 1100
@@ -90,8 +91,7 @@ def _number(value):
 
 def _single(svg, spec, number):
     row = spec["rows"][0]
-    whole, sep, fraction = number.partition(",")
-    number = re.sub(r"(?<=\d)(?=(\d{3})+$)", "\u202f", whole) + sep + fraction
+    number = grouped_number(number)
     unit = str(spec["unit"])
     title = spec["title"] + (" — " + str(spec["labels"][0]) if row.get("answer") else "")
     context = " · ".join(filter(None, (spec["period"], spec["territory"], spec["group"])))
@@ -119,9 +119,14 @@ def _single(svg, spec, number):
     return height
 
 
-def _axis(values):
+def _axis(values, *, line=False):
     lo = min(0, min(values))
     hi = max(0, max(values))
+    # A zoomed line needs room for its labels. Bars always start at zero.
+    if line and 0 < min(values) < hi and min(values) >= hi * 0.75:
+        pad = max((hi - min(values)) / 6, hi * 0.01)
+        lo = min(values) - pad
+        hi += pad
     if hi == lo:
         hi = 1
     raw = (hi - lo) / 5
@@ -170,7 +175,17 @@ def _plot(svg, top, spec):
     ):
         return _bars(svg, top, labels, values)
     line = spec["kind"] == "line"
-    ticks = _axis(values)
+    ticks = _axis(values, line=line)
+    if ticks[0] > 0:
+        _label(
+            svg,
+            16,
+            top,
+            "Показан диапазон значений. Шкала начинается с " + _number(ticks[0]) + ".",
+            16,
+            color=MUTED,
+        )
+        top += 20
     left = min(222, max(72, max(_width(_number(t), 16) for t in ticks) + 36))
     width = WIDTH - left - 72
     height = 293

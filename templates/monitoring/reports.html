@@ -69,6 +69,17 @@
               {% for key, value in filters.items %}
                 <input type="hidden" name="{{ key }}" value="{{ value }}">
               {% endfor %}
+              <div class="form-field report-layout">
+                <label for="word-layout">Форма Word</label>
+                <select id="word-layout" name="word_layout">
+                  <option value="compact">Только темы с данными</option>
+                  <option value="full"
+                          {% if request.POST.word_layout == 'full' %}selected{% endif %}>
+                    Полная форма из трёх блоков
+                  </option>
+                </select>
+                <small class="field-help">Все записи попадут в Word и Excel.</small>
+              </div>
               <noscript>
                 <label>
                   <input type="checkbox" name="confirm_scope" value="yes" required>

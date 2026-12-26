@@ -477,6 +477,61 @@ class ExportTests(unittest.TestCase):
         self.assertIn("Налоги", description)
         self.assertNotIn("statistics", description)
 
+    def test_compact_word_retains_source_cell_and_omits_empty_topics_and_single_plots(self):
+        from docx import Document
+
+        row = dict(
+            self.rows[0],
+            value="1987654.80",
+            period_label="На 2026-04-01",
+            period_kind="stock",
+            provenance={"sheet": "Москва", "cell": "B3"},
+            topics=["money"],
+        )
+        snapshot = build_snapshot([row], word_layout="compact")
+        original = build_snapshot([row])
+        doc = Document(io.BytesIO(render_docx(snapshot["rows"], metadata=snapshot)))
+        self.assertNotEqual(snapshot["checksum"], original["checksum"])
+        self.assertEqual(len(doc.tables), 1)
+        self.assertEqual(len(doc.tables[0].rows), 2)
+        cells = doc.tables[0].rows[1].cells
+        self.assertIn("01.04.2026", cells[1].text)
+        self.assertIn("1\xa0987\xa0654,8", cells[2].text)
+        self.assertIn("Москва · B3", cells[3].text)
+        self.assertFalse(doc.inline_shapes)
+        self.assertEqual(row["period_label"], "На 2026-04-01")
+        self.assertEqual(snapshot["rows"], original["rows"])
+        with self.assertRaises(ValueError):
+            build_snapshot([row], word_layout="unsupported")
+
+    def test_word_cards_keep_total_and_both_components_visible(self):
+        from monitoring.services.exports import _word_chart_rows
+        from monitoring.services.charts import build_chart_specs
+        from monitoring.services.reporting_series import CARDS
+
+        rows = [
+            normalize_row(
+                dict(
+                    self.rows[0],
+                    indicator_code=code,
+                    indicator_name=title,
+                    period_start=day,
+                    period_end=day,
+                    period_label=f"На {day}",
+                    period_kind="stock",
+                    value=str(amount),
+                    unit="тыс. ед.",
+                )
+            )
+            for day in ("2026-04-01", "2026-07-01")
+            for (code, title, _), amount in zip(CARDS.values(), [10, 7, 3])
+        ]
+        specs = build_chart_specs(_word_chart_rows(rows, compact=True))
+        total, parts = specs
+        self.assertEqual(total["values"], [10, 10])
+        self.assertEqual({s["label"] for s in parts["datasets"]}, {"Расчётные", "Кредитные"})
+        self.assertEqual(len({r["indicator_code"] for r in rows}), 3)
+
     def test_word_limits_charts_but_keeps_all_editable_records(self):
         from docx import Document
 

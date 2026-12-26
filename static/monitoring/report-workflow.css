@@ -183,6 +183,15 @@
   overflow-wrap: anywhere;
 }
 
+.report-layout {
+  margin-bottom: var(--space-3);
+}
+
+.report-layout select {
+  min-width: 0;
+  width: 100%;
+}
+
 .report-publish {
   width: 100%;
   padding-inline: var(--space-2);

@@ -249,6 +249,29 @@ def _chart_groups(rows):
     return [spec["rows"] for spec in build_chart_specs(rows)]
 
 
+def _word_chart_rows(rows, *, compact):
+    """Compare card components as two lines. Keep their published total independent."""
+    from .reporting_series import CARDS
+
+    labels = {CARDS["debit"][0]: "Расчётные", CARDS["credit"][0]: "Кредитные"}
+    subsets = [r for r in rows if r["indicator_code"] in labels]
+    if len({r["indicator_code"] for r in subsets}) < 2:
+        return rows
+    if compact and len({r["period_start"] for r in subsets}) == 1:
+        return rows
+    return [
+        {
+            **r,
+            "indicator_code": "chart:cards-composition",
+            "indicator_name": "Выпущенные карты по видам",
+            "answer": labels[r["indicator_code"]],
+        }
+        if r["indicator_code"] in labels
+        else r
+        for r in rows
+    ]
+
+
 def _chart_png(rows, chart_type="auto"):
     """Build the same comparable series as the dashboard, then render locally."""
     from .charts import build_chart_specs
@@ -327,7 +350,9 @@ def _plain_note(value):
 
 
 def _value_with_unit(row):
-    value = display_value(row)
+    from .presentation import grouped_number
+
+    value = grouped_number(display_value(row))
     if row["data_state"] != "value" or not row["unit"]:
         return value
     return value + ("" if row["unit"] == "%" else " ") + row["unit"]
@@ -510,25 +535,13 @@ def _word_versions(doc, rows, metadata):
         doc.add_paragraph(f"Методика «{name}», версия {method['version']} ({status}).")
 
 
-def render_docx(rows, filters=None, metadata=None):
-    """Mirror the supplied landscape, three-block monitoring report layout."""
-    from docx import Document
-    from docx.shared import Inches
-    from docx.enum.section import WD_ORIENT
+def _full_word_body(doc, rows, by_topic, filters, metadata):
     from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml import OxmlElement
     from itertools import zip_longest
 
-    rows = [normalize_row(row) for row in rows]
-    filters, metadata = filters or {}, metadata or {}
-    doc = Document()
     section = doc.sections[0]
-    section.orientation = WD_ORIENT.LANDSCAPE
-    # Page geometry and column proportions follow the supplied Word form.
-    section.page_width, section.page_height = Inches(11.6930556), Inches(8.2680556)
-    section.left_margin, section.right_margin = Inches(0.4333333), Inches(0.39375)
-    section.top_margin, section.bottom_margin = Inches(0.3944444), Inches(0.39375)
     title = doc.add_paragraph(
         "Синхронизация блока социологических исследований, блока статистических данных и вопросов Финансового теста в рамках мониторинга финансовой культуры"
     )
@@ -565,7 +578,6 @@ def render_docx(rows, filters=None, metadata=None):
         "Блок статистических данных (показатели)",
         "Финансовый тест (вопросы)\n(количество прохождений / % верных ответов)",
     ]
-    by_topic = _topic_rows(rows)
     for topic_name, topic_rows in by_topic.items():
         topic_row = table.add_row()
         merged = topic_row.cells[0].merge(topic_row.cells[2])
@@ -617,23 +629,58 @@ def render_docx(rows, filters=None, metadata=None):
                 if first["provenance"].get("detail"):
                     _source_reference(doc.add_paragraph(), first)
 
+
+def render_docx(rows, filters=None, metadata=None):
+    """Render the selected Word layout from the same unmodified observations."""
+    from docx import Document
+    from docx.shared import Inches
+    from docx.enum.section import WD_ORIENT
+    from .presentation import friendly_period
+
+    rows = [normalize_row(row) for row in rows]
+    for row in rows:
+        row["period_label"] = friendly_period(row["period_label"])
+    filters, metadata = filters or {}, metadata or {}
+    doc = Document()
+    section = doc.sections[0]
+    section.orientation = WD_ORIENT.LANDSCAPE
+    # Page geometry and column proportions follow the supplied Word form.
+    section.page_width, section.page_height = Inches(11.6930556), Inches(8.2680556)
+    section.left_margin, section.right_margin = Inches(0.4333333), Inches(0.39375)
+    section.top_margin, section.bottom_margin = Inches(0.3944444), Inches(0.39375)
+    by_topic = _topic_rows(rows)
+    compact = metadata.get("word_layout") == "compact"
+    if compact:
+        from .compact_report import add_sources, add_tables
+
+        refs = add_tables(doc, rows, by_topic, filters, metadata)
+    else:
+        _full_word_body(doc, rows, by_topic, filters, metadata)
+
     chart_specs = []
     from .charts import build_chart_specs
     from .report_charts import fits_on_page
 
     for topic_name, topic_rows in by_topic.items():
         per_section = {}
-        for spec in build_chart_specs(topic_rows, chart_type=filters.get("chart_type", "auto")):
+        plot_rows = _word_chart_rows(topic_rows, compact=compact)
+        for spec in build_chart_specs(plot_rows, chart_type=filters.get("chart_type", "auto")):
             spec_rows = spec.get("rows") or []
+            if compact and len(spec_rows) < 2:
+                continue
             code = spec_rows[0]["section"] if spec_rows else ""
             if per_section.get(code, 0) >= MAX_CHARTS_PER_TOPIC_SECTION or not fits_on_page(spec):
                 continue
             per_section[code] = per_section.get(code, 0) + 1
             chart_specs.append((topic_name, spec_rows))
     if chart_specs:
-        doc.add_heading("Приложение. Диаграммы", 1).paragraph_format.page_break_before = True
+        doc.add_heading(
+            "Диаграммы" if compact else "Приложение. Диаграммы", 1
+        ).paragraph_format.page_break_before = True
         doc.add_paragraph(
-            "В каждом блоке темы показано до двух диаграмм. Если значение одно, приведено само число. "
+            "Для каждой темы показано до двух диаграмм на раздел. Все значения приведены в таблицах."
+            if compact
+            else "В каждом блоке темы показано до двух диаграмм. Если значение одно, приведено само число. "
             "Все записи доступны в таблице и в Excel."
         )
         previous_single_topic = None
@@ -664,8 +711,11 @@ def render_docx(rows, filters=None, metadata=None):
             picture._inline.docPr.set("descr", " · ".join(filter(None, alt)))
 
     doc.add_heading("Источники и версии", 1)
-    for row in _grouped_sources(rows):
-        _source_reference(doc.add_paragraph(), row)
+    if compact:
+        add_sources(doc, refs)
+    else:
+        for row in _grouped_sources(rows):
+            _source_reference(doc.add_paragraph(), row)
     # Source conflicts remain inspectable without workflow-status badges in the
     # reporting table. No competing value is selected or recalculated here.
     conflict_notes = OrderedDict()
@@ -680,10 +730,11 @@ def render_docx(rows, filters=None, metadata=None):
         for name, note in conflict_notes:
             doc.add_paragraph(name + ": " + note)
     _word_versions(doc, rows, metadata)
-    _set_document_font(doc)
-    # No cell shading is introduced; topic and block headers use bold text.
-    for shade in doc.element.xpath(".//w:shd"):
-        shade.getparent().remove(shade)
+    if not compact:
+        _set_document_font(doc)
+        # Preserve the unshaded three-block form.
+        for shade in doc.element.xpath(".//w:shd"):
+            shade.getparent().remove(shade)
     output = io.BytesIO()
     doc.save(output)
     return output.getvalue()
@@ -915,7 +966,7 @@ def report_period_label(filters):
         )
 
 
-def build_snapshot(rows, filters=None, author=None, method_versions=None):
+def build_snapshot(rows, filters=None, author=None, method_versions=None, *, word_layout="full"):
     normalized = serializable([normalize_row(row) for row in rows])
     filters = serializable(dict(filters or {}))
     versions = sorted(
@@ -943,6 +994,10 @@ def build_snapshot(rows, filters=None, author=None, method_versions=None):
         "method_versions": methods,
         "period_label": report_period_label(filters),
     }
+    if word_layout not in {"full", "compact"}:
+        raise ValueError("Выберите полную или компактную форму Word.")
+    if word_layout == "compact":
+        payload["word_layout"] = word_layout
     payload["checksum"] = hashlib.sha256(
         json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     ).hexdigest()
@@ -951,7 +1006,7 @@ def build_snapshot(rows, filters=None, author=None, method_versions=None):
     return payload
 
 
-def generate_report(rows, filters, author=None):
+def generate_report(rows, filters, author=None, *, word_layout="full"):
     """Persist an immutable snapshot and both downloadable, materialized files."""
     from django.core.files.base import ContentFile
     from django.db import transaction
@@ -979,14 +1034,17 @@ def generate_report(rows, filters, author=None):
                 "formulas": formulas.get(method.pk, []),
             }
         )
-    snapshot = build_snapshot(rows, filters, author, method_versions=methods)
+    snapshot = build_snapshot(
+        rows, filters, author, method_versions=methods, word_layout=word_layout
+    )
     metadata = {k: v for k, v in snapshot.items() if k != "rows"}
     docx_bytes = render_docx(snapshot["rows"], snapshot["filters"], metadata)
     xlsx_bytes = render_xlsx(snapshot["rows"], snapshot["filters"], metadata)
     # Model field names are deliberately explicit; content is written once.
     with transaction.atomic():
         report = ReportSnapshot.objects.create(
-            title="Квартальный отчёт · " + report_period_label(filters),
+            title=("Краткий отчёт · " if word_layout == "compact" else "Квартальный отчёт · ")
+            + report_period_label(filters),
             filters=snapshot["filters"],
             snapshot=snapshot,
             created_by=author,

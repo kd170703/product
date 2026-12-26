@@ -652,7 +652,12 @@ def reports(request):
             )
         else:
             try:
-                generate_report(rows, filters, author=request.user)
+                generate_report(
+                    rows,
+                    filters,
+                    author=request.user,
+                    word_layout=request.POST.get("word_layout", "full"),
+                )
                 messages.success(
                     request,
                     "Версия отчёта сохранена. Word и Excel содержат зафиксированный срез данных.",
