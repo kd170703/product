@@ -65,6 +65,17 @@ def _read_file(uploaded, filename=None):
 def extract_text(uploaded, filename=None):
     data, extension = _read_file(uploaded, filename)
     lines = []
+    length = 0
+
+    def add_line(text):
+        nonlocal length
+        length += len(text) + bool(lines)
+        if length > MAX_TEXT_CHARS:
+            raise ExtractionError(
+                "В документе больше 120 000 символов. Загрузите отдельный раздел."
+            )
+        lines.append(text)
+
     try:
         if extension == ".docx":
             from docx import Document
@@ -74,14 +85,12 @@ def extract_text(uploaded, filename=None):
             # Preserve XML body order: questions and their tables remain adjacent.
             for element in doc.element.body:
                 if element.tag == qn("w:p"):
-                    text = "".join(element.itertext())
-                    # itertext can repeat run text in python-docx; use XML w:t.
                     text = "".join(element.xpath(".//w:t/text()"))
                     if text.strip():
-                        lines.append(text)
+                        add_line(text)
                 elif element.tag == qn("w:tbl"):
                     for row in element.xpath("./w:tr"):
-                        lines.append(
+                        add_line(
                             " | ".join(
                                 " ".join(cell.xpath(".//w:t/text()"))
                                 for cell in row.xpath("./w:tc")
@@ -89,13 +98,13 @@ def extract_text(uploaded, filename=None):
                         )
             for rel in doc.part.rels.values():
                 if rel.reltype.endswith("/hyperlink"):
-                    lines.append("Гиперссылка: " + str(rel.target_ref))
+                    add_line("Гиперссылка: " + str(rel.target_ref))
         elif extension == ".xlsx":
             from openpyxl import load_workbook
 
             book = load_workbook(io.BytesIO(data), read_only=False, data_only=False)
             for sheet in book:
-                lines.append("Лист: " + sheet.title)
+                add_line("Лист: " + sheet.title)
                 for row in sheet:
                     cells = []
                     for cell in row:
@@ -121,11 +130,7 @@ def extract_text(uploaded, filename=None):
                                 item += " [комментарий: " + cell.comment.text + "]"
                             cells.append(item)
                     if cells:
-                        lines.append(" | ".join(cells))
-                    if sum(map(len, lines)) > MAX_TEXT_CHARS:
-                        raise ExtractionError(
-                            "В документе больше 120 000 символов. Выберите отдельный лист или раздел."
-                        )
+                        add_line(" | ".join(cells))
             book.close()
         elif extension == ".pdf":
             from pypdf import PdfReader
@@ -134,7 +139,11 @@ def extract_text(uploaded, filename=None):
             if reader.is_encrypted:
                 raise ExtractionError("PDF зашифрован. Загрузите незашифрованную копию.")
             for number, page in enumerate(reader.pages, start=1):
-                lines.append(f"Страница {number}\n" + (page.extract_text() or ""))
+                add_line(f"Страница {number}\n" + (page.extract_text() or ""))
+            if not any(line.partition("\n")[2].strip() for line in lines):
+                raise ExtractionError(
+                    "В PDF не найден текст. Для сканированного документа требуется распознавание."
+                )
         else:
             try:
                 lines = [data.decode("utf-8-sig")]

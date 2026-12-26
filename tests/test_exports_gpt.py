@@ -439,6 +439,42 @@ class GPTTests(unittest.TestCase):
         self.assertIn("25.00%", text)
         self.assertIn("исходное значение Excel: 0.25", text)
 
+    def test_pdf_with_no_text_is_not_just_page_numbers(self):
+        from pypdf import PdfWriter
+
+        writer = PdfWriter()
+        writer.add_blank_page(width=400, height=400)
+        buf = io.BytesIO()
+        writer.write(buf)
+        with self.assertRaisesRegex(ExtractionError, "не найден текст"):
+            extract_text(buf.getvalue(), "blank.pdf")
+
+    def test_pdf_text_keeps_page_numbers_and_stops_at_limit(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=400, height=400)
+        font = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+        )
+        stream = DecodedStreamObject()
+        stream.set_data(b"BT /F1 14 Tf 10 100 Td (Budget 2026) Tj ET")
+        page[NameObject("/Contents")] = stream
+        buf = io.BytesIO()
+        writer.write(buf)
+        self.assertIn("Страница 1\nBudget 2026", extract_text(buf.getvalue(), "report.pdf"))
+        with patch("monitoring.services.gpt.MAX_TEXT_CHARS", 12):
+            with self.assertRaisesRegex(ExtractionError, "120 000"):
+                extract_text(buf.getvalue(), "report.pdf")
+
     def test_missing_key_leaves_optional_integration_disabled(self):
         from django.test import override_settings
 
