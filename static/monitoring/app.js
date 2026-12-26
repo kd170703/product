@@ -959,8 +959,44 @@
   const viewLinks = [...document.querySelectorAll('[data-dashboard-view]')];
   const registerHash = '#observation-register';
   const chartHash = '#charts';
+  const gallery = document.getElementById('chart-gallery');
 
-  function syncDashboardView() {
+  async function showGallery() {
+    if (!gallery || gallery.hasAttribute('aria-busy')) return;
+    const link = gallery.querySelector('[data-load-charts]');
+    if (link) {
+      const progress = gallery.querySelector('[role=status]');
+      gallery.setAttribute('aria-busy', 'true');
+      progress.textContent = 'Загружаем диаграммы…';
+      link.hidden = true;
+      try {
+        const url = new URL(link.href);
+        url.searchParams.set('chart_fragment', '1');
+        const response = await fetch(url, { credentials: 'same-origin' });
+        if (!response.ok || response.redirected) throw new Error();
+        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        if (!doc.querySelector('#charts-grid, .dashboard-chart-empty')) throw new Error();
+        gallery.replaceChildren(...doc.body.childNodes);
+      } catch {
+        progress.textContent = 'Не удалось загрузить диаграммы. Откройте их по ссылке выше.';
+        link.hidden = false;
+        return;
+      } finally {
+        gallery.removeAttribute('aria-busy');
+      }
+    }
+    const data = gallery.querySelector('#chart-data');
+    if (data && !gallery.dataset.rendered) {
+      const charts = JSON.parse(data.textContent);
+      gallery.querySelectorAll('[data-chart-index]').forEach((container) => {
+        const specification = charts[Number(container.dataset.chartIndex)];
+        if (specification) drawChart(container, specification);
+      });
+      gallery.dataset.rendered = 'true';
+    }
+  }
+
+  function syncDashboardView({ selectionOnly = false } = {}) {
     const activeHash = location.hash === chartHash ? chartHash : registerHash;
     viewLinks.forEach((link) => {
       const active = link.hash === activeHash;
@@ -978,6 +1014,7 @@
     if (reset) reset.hash = activeHash;
 
     if (activeHash === chartHash) {
+      if (!selectionOnly) showGallery();
       document.querySelectorAll('#charts .chart-container').forEach((container) => {
         const state = chartStates.get(container);
         if (state) renderVisualization(state);
@@ -985,9 +1022,9 @@
     }
   }
 
-  function openDashboardView(hash) {
+  function openDashboardView(hash, options) {
     if (location.hash !== hash) history.pushState(null, '', hash);
-    syncDashboardView();
+    syncDashboardView(options);
   }
 
   if (viewLinks.length) {
@@ -1000,19 +1037,6 @@
     });
     window.addEventListener('hashchange', syncDashboardView);
     syncDashboardView();
-  }
-
-  const initial = document.getElementById('chart-data');
-  if (initial) {
-    try {
-      const charts = JSON.parse(initial.textContent);
-      document.querySelectorAll('[data-chart-index]').forEach((container) => {
-        const specification = charts[Number(container.dataset.chartIndex)];
-        if (specification) drawChart(container, specification);
-      });
-    } catch (error) {
-      console.error('Не удалось отобразить данные диаграмм.', error);
-    }
   }
 
   const builder = document.getElementById('chart-builder');
@@ -1158,7 +1182,7 @@
   buildSelection.addEventListener('click', () => build(true));
   buildFiltered.addEventListener('click', () => build(false));
   buildRegisterSelection.addEventListener('click', () => {
-    openDashboardView(chartHash);
+    openDashboardView(chartHash, { selectionOnly: true });
     build(true);
   });
 })();

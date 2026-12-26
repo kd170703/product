@@ -297,77 +297,91 @@ def weighted_accuracy(rows):
 
 
 def chart_rows(qs):
-    """Only chart dimensions and values. Do not fetch version history or topics."""
-    for obs in (
-        qs.select_related("indicator", "current_version__publication__source")
-        .only(
-            "wave_id",
-            "question_version_id",
-            "territory",
-            "period_start",
-            "period_end",
-            "period_label",
-            "period_kind",
-            "group",
-            "answer",
-            "indicator__code",
-            "indicator__name",
-            "indicator__section",
-            "current_version__publication__source__name",
-            "current_version__publication__source__url",
-            "current_version__publication__url",
-            "current_version__provenance",
-            "current_version__unit",
-            "current_version__value",
-            "current_version__data_state",
-            "current_version__status",
-            "current_version__numerator",
-            "current_version__denominator",
-        )
-        .prefetch_related(
-            Prefetch(
-                "corrections",
-                queryset=ManualCorrection.objects.filter(active=True)
-                .select_related("based_on")
-                .only("observation_id", "value", "data_state", "conflict", "based_on__unit"),
-                to_attr="active_corrections",
-            )
-        )
-        .iterator(chunk_size=1000)
-    ):
-        v = obs.current_version
-        c = next(iter(obs.active_corrections), None)
-        value, state, unit_conflict = effective_measurement(v, c)
-        publication = v.publication
-        provenance = v.provenance or {}
+    """One projection for charts and formula inputs, including the active correction."""
+    values = with_unit_conflict(qs).values(
+        "id",
+        "wave_id",
+        "question_version_id",
+        "territory",
+        "period_start",
+        "period_end",
+        "period_label",
+        "period_kind",
+        "group",
+        "answer",
+        "indicator__code",
+        "indicator__name",
+        "indicator__section",
+        "current_version_id",
+        "current_version__unit",
+        "current_version__status",
+        "current_version__value",
+        "current_version__numerator",
+        "current_version__denominator",
+        "current_version__publication__source__name",
+        "current_version__publication__source__url",
+        "current_version__publication__url",
+        "current_version__provenance",
+        "applied__pk",
+        "applied__value",
+        "applied__conflict",
+        "unit_conflict",
+        "effective_state",
+    )
+    for entry in values.iterator(chunk_size=1000):
+        corrected = entry["applied__pk"] is not None
+        value = entry["applied__value"] if corrected else entry["current_version__value"]
+        conflict = entry["unit_conflict"]
+        provenance = entry["current_version__provenance"] or {}
         yield {
-            "id": obs.pk,
-            "wave_id": obs.wave_id,
-            "version_id": v.pk,
+            "id": entry["id"],
+            "wave_id": entry["wave_id"],
+            "version_id": entry["current_version_id"],
             "formula_id": provenance.get("formula_id"),
-            "indicator_code": obs.indicator.code,
-            "indicator_name": obs.indicator.name,
-            "section": obs.indicator.section,
-            "unit": v.unit,
-            "territory": obs.territory,
-            "period_start": obs.period_start.isoformat() if obs.period_start else None,
-            "period_end": obs.period_end.isoformat() if obs.period_end else None,
-            "period_label": obs.period_label,
-            "period_kind": obs.period_kind,
-            "group": obs.group,
-            "answer": obs.answer,
-            "question_version_id": obs.question_version_id,
-            "value": value,
-            "data_state": state,
-            "status": "conflict" if unit_conflict or (c and c.conflict) else v.status,
-            "numerator": None if c else v.numerator,
-            "denominator": None if c else v.denominator,
-            "source_name": publication.source.name
-            if publication
-            else provenance.get("label") or "Ручная запись",
+            "indicator_code": entry["indicator__code"],
+            "indicator_name": entry["indicator__name"],
+            "section": entry["indicator__section"],
+            "unit": entry["current_version__unit"],
+            "territory": entry["territory"],
+            "period_start": entry["period_start"].isoformat() if entry["period_start"] else None,
+            "period_end": entry["period_end"].isoformat() if entry["period_end"] else None,
+            "period_label": entry["period_label"],
+            "period_kind": entry["period_kind"],
+            "group": entry["group"],
+            "answer": entry["answer"],
+            "question_version_id": entry["question_version_id"],
+            "value": None if conflict else value,
+            "data_state": "missing" if conflict else entry["effective_state"],
+            "status": "conflict"
+            if conflict or entry["applied__conflict"]
+            else entry["current_version__status"],
+            "numerator": None if corrected else entry["current_version__numerator"],
+            "denominator": None if corrected else entry["current_version__denominator"],
+            "source_name": entry["current_version__publication__source__name"]
+            or provenance.get("label")
+            or "Ручная запись",
             "source_url": provenance.get("url")
-            or (publication.url or publication.source.url if publication else ""),
+            or entry["current_version__publication__url"]
+            or entry["current_version__publication__source__url"]
+            or "",
         }
+
+
+INLINE_CHART_LIMIT = 200
+
+
+def chart_gallery(points, chart_number):
+    from django.core.paginator import Paginator
+
+    groups = sorted(chart_groups(points), key=chart_order)
+    page = Paginator(groups, 4).get_page(chart_number)
+    page.object_list = clean_public_data(
+        [
+            {k: v for k, v in chart.items() if k != "rows"}
+            for chart in render_chart_groups(page.object_list)
+        ]
+    )
+    return {"chart_page": page, "charts": page.object_list}
 
 
 def dashboard_payload(filters, section=None, *, page_number=None, chart_number=None):
@@ -408,14 +422,16 @@ def dashboard_payload(filters, section=None, *, page_number=None, chart_number=N
     page = Paginator(detailed(selection), 50).get_page(page_number)
     rows = serialize_observations(page.object_list)
     page.object_list = rows
-    points = list(chart_rows(selection))
-    groups = sorted(chart_groups(points), key=chart_order)
-    chart_page = Paginator(groups, 4).get_page(chart_number)
-    chart_page.object_list = clean_public_data(
-        [
-            {k: v for k, v in chart.items() if k != "rows"}
-            for chart in render_chart_groups(chart_page.object_list)
-        ]
+    # A register page needs only its 50 observations. Keep the small-selection
+    # fallback and explicit chart pagination available without JavaScript.
+    defer_charts = chart_number is None and page.paginator.count > INLINE_CHART_LIMIT
+    points = chart_rows(selection)
+    accuracy = {}
+    if section == "fintest":
+        points = list(points)
+        accuracy = weighted_accuracy(points)
+    gallery = (
+        {"chart_page": None, "charts": []} if defer_charts else chart_gallery(points, chart_number)
     )
     choices = []
     for key, label in [("all", "Все записи"), *QUALITY.items()]:
@@ -441,15 +457,15 @@ def dashboard_payload(filters, section=None, *, page_number=None, chart_number=N
         "rows": rows,
         "page_obj": page,
         "stats": {"observations": page.paginator.count},
-        "chart_page": chart_page,
-        "charts": chart_page.object_list,
+        **gallery,
+        "defer_charts": defer_charts,
         "warnings": warnings,
-        "accuracy": weighted_accuracy(points) if section == "fintest" else {},
+        "accuracy": accuracy,
         "quality_choices": choices,
         "awaiting": awaiting,
         "total_count": sum(totals.values()),
         "selected_quality": QUALITY.get(quality),
         "limitation": "Возрастные срезы появятся при загрузке соответствующих групп респондентов."
-        if section == "sociology" and not any("возраст" in r["group"].casefold() for r in points)
+        if section == "sociology" and not selection.filter(group__icontains="возраст").exists()
         else "",
     }

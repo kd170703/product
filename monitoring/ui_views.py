@@ -45,6 +45,7 @@ from .forms import (
 from .services.observations import require_editor, upsert_observation
 from .services.selectors import (
     filtered_observations,
+    chart_gallery,
     chart_rows,
     dashboard_payload,
     observation_queryset,
@@ -150,6 +151,19 @@ def dashboard(request, section=None):
     filters = _filters(request.GET)
     if section:
         filters["section"] = section
+    chart_query = request.GET.copy()
+    chart_query.pop("chart_page", None)
+    chart_query.pop("chart_fragment", None)
+    if request.GET.get("chart_fragment") == "1":
+        points = chart_rows(observation_queryset(filters, section))
+        return render(
+            request,
+            "monitoring/includes/chart_gallery.html",
+            {
+                **chart_gallery(points, request.GET.get("chart_page")),
+                "chart_pagination_query": chart_query.urlencode(),
+            },
+        )
     payload = dashboard_payload(
         filters,
         section,
@@ -160,8 +174,6 @@ def dashboard(request, section=None):
     page = payload["page_obj"]
     table_query = request.GET.copy()
     table_query.pop("page", None)
-    chart_query = request.GET.copy()
-    chart_query.pop("chart_page", None)
     context = {
         **payload,
         **_filter_context(filters),

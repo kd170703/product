@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -217,6 +218,31 @@ class TargetedWorkspaceTests(TestCase):
         self.assertEqual(payload["observations_count"], 10)
         self.assertTrue(all(c["dynamic"] and c["kind"] == "line" for c in payload["charts"]))
         self.assertTrue(all(len(c["labels"]) == 2 for c in payload["charts"]))
+
+    @patch("monitoring.services.selectors.INLINE_CHART_LIMIT", 4)
+    def test_large_register_defers_charts_and_fragment_keeps_scope(self):
+        codes = [f"TARGET-CHART-{n}" for n in range(6)]
+        for code in codes:
+            self.save_record(self.make_indicator(code))
+        self.save_record(self.make_indicator("TARGET-CHART-OTHER", section="sociology"))
+        url = reverse("monitoring:section", args=["statistics"])
+        query = {"q": "CHART", "quality": "verified", "page": "1"}
+        self.client.force_login(self.viewer)
+        with patch("monitoring.services.selectors.chart_groups", side_effect=AssertionError):
+            overview = self.client.get(url, query)
+        self.assertEqual(len(overview.context["rows"]), 6)
+        self.assertContains(overview, "data-load-charts")
+        self.assertNotContains(overview, 'id="chart-data"')
+        fragment = self.client.get(url, dict(query, chart_fragment=1, chart_page=1))
+        self.assertNotContains(fragment, "<html")
+        self.assertNotContains(fragment, "chart_fragment")
+        self.assertContains(fragment, "quality=verified")
+        self.assertContains(fragment, "chart_page=2")
+        full = self.client.get(url, dict(query, chart_page=1))
+        self.assertEqual(fragment.context["charts"], full.context["charts"])
+        self.assertEqual([x["indicator_code"] for x in fragment.context["charts"]], codes[:4])
+        self.client.force_login(self.unassigned)
+        self.assertEqual(self.client.get(url, dict(query, chart_fragment=1)).status_code, 403)
 
     def test_dashboard_chart_pages_expose_all_matching_charts_and_keep_filters(self):
         codes = [f"TARGET-OVERVIEW-{n}" for n in range(6)]

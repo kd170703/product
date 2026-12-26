@@ -33,67 +33,16 @@
              tabindex="-1"></div>
       </div>
     </details>
-    {% if charts %}
-      <div class="chart-grid" id="charts-grid">
-        {% for chart in charts %}
-          <section class="panel chart-panel">
-            <div class="chart-heading">
-              <h3>{{ chart.title }}</h3>
-              {% if chart.unit %}<span class="unit-label">{{ chart.unit }}</span>{% endif %}
-            </div>
-            {% if chart.territory or chart.group or chart.period %}
-              <p class="chart-context">
-                {{ chart.territory }}
-                {% if chart.group %}
-                  {% if chart.territory %}·{% endif %}
-                  Группа: {{ chart.group }}
-                {% endif %}
-                {% if chart.period %}
-                  {% if chart.territory or chart.group %}·{% endif %}
-                  {{ chart.period_summary|default:chart.period }}
-                {% endif %}
-              </p>
-            {% endif %}
-            <div class="chart-container"
-                 data-chart-index="{{ forloop.counter0 }}"
-                 role="group"
-                 aria-label="{{ chart.title }}{% if chart.unit %}. Единицы: {{ chart.unit }}{% endif %}{% if chart.group %}. Группа: {{ chart.group }}{% endif %}">
-            </div>
-            <div class="chart-meta">
-              {% if chart.notes %}<p class="chart-note">{{ chart.notes }}</p>{% endif %}
-              <p class="chart-source">
-                Источник:
-                {% if chart.source_url %}
-                  <a href="{{ chart.source_url }}"
-                     target="_blank"
-                     rel="noopener noreferrer">{{ chart.source_name|default:'Исходный реестр' }}</a>
-                {% else %}
-                  {{ chart.source_name|default:'Исходный реестр' }}
-                {% endif %}
-              </p>
-            </div>
-          </section>
-        {% endfor %}
-      </div>
-      {{ charts|json_script:'chart-data' }}
-      {% if chart_page.has_other_pages %}
-        <nav class="chart-pagination" aria-label="Страницы диаграмм">
-          <span>Диаграммы {{ chart_page.start_index }}–{{ chart_page.end_index }} из {{ chart_page.paginator.count }}</span>
-          <div>
-            {% if chart_page.has_previous %}
-              <a class="button button-secondary button-small"
-                 href="?{% if chart_pagination_query %}{{ chart_pagination_query }}&amp;{% endif %}chart_page={{ chart_page.previous_page_number }}#charts">{% icon 'arrow-left' %} Назад</a>
-            {% endif %}
-            {% if chart_page.has_next %}
-              <a class="button button-secondary button-small"
-                 href="?{% if chart_pagination_query %}{{ chart_pagination_query }}&amp;{% endif %}chart_page={{ chart_page.next_page_number }}#charts">Далее {% icon 'arrow-right' %}</a>
-            {% endif %}
-          </div>
-        </nav>
+    <div id="chart-gallery">
+      {% if defer_charts %}
+        <a class="button button-secondary"
+           data-load-charts
+           href="?{% if chart_pagination_query %}{{ chart_pagination_query }}&amp;{% endif %}chart_page=1#charts">Показать диаграммы выборки</a>
+        <p class="dashboard-chart-empty" role="status"></p>
+      {% else %}
+        {% include 'monitoring/includes/chart_gallery.html' %}
       {% endif %}
-    {% else %}
-      <p class="dashboard-chart-empty">В этой выборке нет числовых значений для диаграмм.</p>
-    {% endif %}
+    </div>
   {% else %}
     <div class="panel dashboard-empty">
       <span class="dashboard-empty-icon" aria-hidden="true">{% icon 'trend' %}</span>
