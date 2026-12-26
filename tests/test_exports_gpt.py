@@ -117,6 +117,18 @@ class ExportTests(unittest.TestCase):
         self.assertIn("Москва, B7", sheet.cell(2, 21).value)
         self.assertEqual(book["Сводка"].cell(3, 2).value, 3)
 
+    def test_long_metadata_roundtrips_without_truncating_the_version_list(self):
+        from openpyxl import load_workbook
+
+        versions = [str(i) for i in range(12000)]
+        metadata = {"data_version_ids": versions, "method_versions": [{"name": "Текст" * 8000}]}
+        book = load_workbook(io.BytesIO(render_xlsx(self.rows, metadata=metadata)))
+        sheet = book["Метаданные"]
+        for key in metadata:
+            parts = [text for field, text in sheet.values if field.startswith(key + " [")]
+            self.assertGreater(len(parts), 1)
+            self.assertEqual(json.loads("".join(parts)), metadata[key])
+
     def test_excel_labels_cannot_become_formulas(self):
         from openpyxl import load_workbook
 
@@ -124,6 +136,60 @@ class ExportTests(unittest.TestCase):
         sheet = load_workbook(io.BytesIO(render_xlsx(self.rows)))["Наблюдения"]
         self.assertEqual(sheet.cell(2, 3).data_type, "s")
         self.assertTrue(sheet.cell(2, 3).value.startswith("="))
+
+    def test_word_uses_readable_relevant_methods_and_keeps_headers_with_content(self):
+        from docx import Document
+
+        rows = [dict(self.rows[0], method_version_id=5)]
+        metadata = {
+            "method_versions": [
+                {"id": 5, "name": "Доли", "version": 3, "approved": True, "formulas": []},
+                {"id": 6, "name": "Чужая методика", "version": 1, "approved": False},
+            ],
+            "data_version_ids": [str(i) for i in range(100)],
+        }
+        doc = Document(io.BytesIO(render_docx(rows, metadata=metadata)))
+        text = "\n".join(p.text for p in doc.paragraphs)
+        self.assertIn("«Доли», версия 3 (утверждена)", text)
+        self.assertNotIn("Чужая методика", text)
+        self.assertNotIn("formulas", text)
+        self.assertIn("Всего версий наблюдений — 100", text)
+        table = doc.tables[0]
+        for row in table.rows[:2]:
+            self.assertTrue(all(c.paragraphs[0].paragraph_format.keep_with_next for c in row.cells))
+
+    def test_word_single_value_is_compact_and_labelled_while_dynamics_keep_a_plot(self):
+        from docx import Document
+        from docx.shared import Inches
+
+        one = dict(self.rows[0], unit="%", answer="Да", value=Decimal("65.125"))
+        doc = Document(io.BytesIO(render_docx([one])))
+        picture = doc.inline_shapes[0]
+        self.assertLess(picture.height, Inches(1.6))
+        for part in ["Да", "65,125%", "2025", "Москва", "Официальный источник"]:
+            self.assertIn(part, picture._inline.docPr.get("descr"))
+        self.assertIn("w:cantSplit", doc.tables[0]._tbl.xml)
+        two = dict(
+            one, period_label="2026", period_start=date(2026, 1, 1), period_end=date(2026, 12, 31)
+        )
+        chart = Document(io.BytesIO(render_docx([one, two])))
+        self.assertEqual(len(chart.inline_shapes), 1)
+        self.assertGreater(chart.inline_shapes[0].height, Inches(3))
+
+    def test_word_groups_source_cells_only_within_one_sheet_and_preserves_input(self):
+        from monitoring.services.exports import _grouped_sources
+
+        rows = [
+            normalize_row(
+                dict(self.rows[0], provenance={"file": "A.xlsx", "sheet": sheet, "cell": coord})
+            )
+            for sheet, coord in (("Итог", "B2"), ("Итог", "B3"), ("Итог", "B2"), ("Город", "C4"))
+        ]
+        grouped = list(_grouped_sources(rows))
+        self.assertEqual(len(grouped), 2)
+        self.assertEqual(grouped[0]["provenance"]["cell"], "B2, B3")
+        self.assertEqual(grouped[1]["provenance"]["cell"], "C4")
+        self.assertEqual(rows[0]["provenance"]["cell"], "B2")
 
     def test_word_has_editable_unshaded_landscape_three_column_form(self):
         from docx import Document

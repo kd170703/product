@@ -249,6 +249,58 @@ def _chart_groups(rows):
     return [spec["rows"] for spec in build_chart_specs(rows)]
 
 
+def _single_value_png(row, spec):
+    """Keep a single observation legible without dedicating a page to one bar."""
+    import textwrap
+
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.lines import Line2D
+
+    title = spec["title"]
+    if row["answer"]:
+        title += " — " + spec["labels"][0]
+    context = " · ".join(filter(None, [spec["period"], spec["territory"], spec["group"]]))
+    source = spec["source_name"] or row["source_url"] or source_location(row)
+    title_lines = textwrap.wrap(title, 54)
+    detail_lines = textwrap.wrap(context, 68) + textwrap.wrap("Источник: " + source, 68)
+    unit_lines = textwrap.wrap(str(row["unit"]), 18) if row["unit"] != "%" else []
+    number = _value_with_unit(row) if row["unit"] == "%" else display_value(row)
+    height = 0.30 + max(
+        0.42 + 0.21 * len(unit_lines), 0.26 * len(title_lines) + 0.21 * len(detail_lines)
+    )
+    fig = Figure(figsize=(10, height), dpi=140)
+    canvas = FigureCanvasAgg(fig)
+    fig.add_artist(Line2D([0.232, 0.232], [0.09, 0.91], color="#abcad6", linewidth=1.2))
+
+    def label(x, top, value, size, width, color, weight="normal"):
+        text = fig.text(
+            x,
+            1 - top / height,
+            value,
+            fontsize=size,
+            weight=weight,
+            color=color,
+            va="top",
+            parse_math=False,
+        )
+        # A long identifier or a high-precision value must not spill into the next column.
+        actual = text.get_window_extent(canvas.get_renderer()).width
+        if actual > width * fig.bbox.width:
+            text.set_fontsize(size * width * fig.bbox.width / actual)
+
+    label(0.01, 0.12, number, 23, 0.205, "#145c80", "bold")
+    for i, line in enumerate(unit_lines):
+        label(0.01, 0.54 + i * 0.21, line, 11, 0.205, "#364d60")
+    for i, line in enumerate(title_lines):
+        label(0.26, 0.12 + i * 0.26, line, 13, 0.73, "#192f42", "bold")
+    for i, line in enumerate(detail_lines):
+        label(0.26, 0.12 + len(title_lines) * 0.26 + i * 0.21, line, 11, 0.73, "#364d60")
+    buf = io.BytesIO()
+    canvas.print_png(buf)
+    return buf.getvalue()
+
+
 def _chart_png(rows, chart_type="auto"):
     """Render the same comparable chart specification used by the application."""
     import matplotlib
@@ -267,6 +319,8 @@ def _chart_png(rows, chart_type="auto"):
     if not specs:
         raise ValueError("Для диаграммы нет числовых значений.")
     spec = specs[0]
+    if len(rows) == 1:
+        return _single_value_png(first, spec)
     labels = [str(value) for value in spec.get("labels", [])]
     if spec.get("kind") != "line" and len(labels) == len(rows):
         labels = [
@@ -465,43 +519,30 @@ def _source_reference(paragraph, row):
         paragraph.add_run(" · " + location)
 
 
-def _cell_sources(cell, rows):
-    """Compact source references inside each editable content cell."""
-    if rows[0]["provenance"].get("detail"):
-        # _indicator_groups keeps one manual reference per group of periods.
-        _source_reference(cell.add_paragraph("Источник: "), rows[0])
-        return
-    sources = OrderedDict()
+def _grouped_sources(rows):
+    """Combine coordinates from one sheet without merging distinct source details."""
+    sources = {}
     for row in rows:
-        provenance = row.get("provenance") or {}
+        provenance = dict(row["provenance"])
+        cell = provenance.pop("cell", "")
         key = (
             row["source_name"],
             row["source_url"],
-            provenance.get("file", ""),
-            provenance.get("sheet", ""),
-            provenance.get("page", ""),
+            format_source_location(provenance),
+            bool(cell),
         )
-        sources.setdefault(key, []).append(row)
-    for (name, url, filename, sheet, page), source_rows in sources.items():
-        p = cell.add_paragraph()
-        p.add_run("Источник: ")
-        _add_hyperlink(p, name or url or "Исходный файл", url)
-        details = [
-            str(value)
-            for value in (filename, sheet, ("стр. " + str(page)) if page else "")
-            if value
-        ]
-        cells = list(
-            dict.fromkeys(
-                str(row["provenance"].get("cell"))
-                for row in source_rows
-                if row["provenance"].get("cell")
-            )
-        )
+        entry, cells = sources.setdefault(key, ({**row, "provenance": provenance}, {}))
+        if cell:
+            cells[str(cell)] = None
+    for entry, cells in sources.values():
         if cells:
-            details.append("ячейки " + ", ".join(cells))
-        if details:
-            p.add_run(" · " + ", ".join(details))
+            entry["provenance"]["cell"] = ", ".join(cells)
+        yield entry
+
+
+def _cell_sources(cell, rows):
+    for row in _grouped_sources(rows):
+        _source_reference(cell.add_paragraph("Источник: "), row)
 
 
 def _fill_content_cell(cell, rows, section_code):
@@ -607,11 +648,43 @@ def _table_header(row, titles):
         cell.text = title
         for p in cell.paragraphs:
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.keep_with_next = True
             for run in p.runs:
                 run.bold = True
     # Repeated column headings remain visible after a page break.
     repeated = OxmlElement("w:tblHeader")
     row._tr.get_or_add_trPr().append(repeated)
+
+
+def _word_versions(doc, rows, metadata):
+    versions = [str(v) for v in metadata.get("data_version_ids", []) if v not in (None, "")]
+    if len(versions) > 24:
+        doc.add_paragraph(
+            f"Всего версий наблюдений — {len(versions)}. "
+            "Их номера приведены в Excel на листе «Наблюдения» в столбце «Версия данных»."
+        )
+    elif versions:
+        if all(v.isdecimal() for v in versions):
+            versions.sort(key=int)
+        doc.add_paragraph("Версии наблюдений № " + ", ".join(versions))
+    methods = {
+        str(item["id"]): item
+        for item in metadata.get("method_versions", [])
+        if isinstance(item, dict) and "id" in item
+    }
+    used = dict.fromkeys(
+        str(row["method_version_id"])
+        for row in rows
+        if row.get("method_version_id") not in (None, "")
+    )
+    for pk in used:
+        method = methods.get(pk)
+        if not method:
+            doc.add_paragraph(f"Идентификатор версии методики № {pk}")
+            continue
+        name = method.get("name") or method.get("code") or f"Методика № {pk}"
+        status = "утверждена" if method.get("approved") else "не утверждена"
+        doc.add_paragraph(f"Методика «{name}», версия {method['version']} ({status}).")
 
 
 def render_docx(rows, filters=None, metadata=None):
@@ -621,6 +694,7 @@ def render_docx(rows, filters=None, metadata=None):
     from docx.enum.section import WD_ORIENT
     from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
     from itertools import zip_longest
 
     rows = [normalize_row(row) for row in rows]
@@ -676,6 +750,7 @@ def render_docx(rows, filters=None, metadata=None):
         merged.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
         for p in merged.paragraphs:
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.keep_with_next = True
             for run in p.runs:
                 run.bold = True
         _table_header(table.add_row(), headers)
@@ -692,6 +767,9 @@ def render_docx(rows, filters=None, metadata=None):
                 cell.width = widths[index]
                 cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.TOP
                 _fill_content_cell(cell, group or [], code)
+            # Keep short records with their source. Long series may span several pages.
+            if all(len(c.paragraphs) <= 8 and len(c.text) <= 450 for c in content_row.cells):
+                content_row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
     # The reporting form remains a single editable 3-column table. Sections not
     # present in the supplied form are appended without changing those columns.
     extra = [r for r in rows if r["section"] in {"irfk", "quiz"}]
@@ -729,26 +807,40 @@ def render_docx(rows, filters=None, metadata=None):
             per_section[code] = per_section.get(code, 0) + 1
             chart_specs.append((topic_name, spec_rows))
     if chart_specs:
-        doc.add_page_break()
-        doc.add_heading("Приложение. Диаграммы", 1)
+        doc.add_heading("Приложение. Диаграммы", 1).paragraph_format.page_break_before = True
         doc.add_paragraph(
-            "Для обзорного приложения показано до двух диаграмм в каждом тематическом блоке. Полный выбранный набор данных включён в основную таблицу и Excel."
+            "В каждом блоке темы показано до двух диаграмм. Если значение одно, приведено само число. "
+            "Все записи доступны в таблице и в Excel."
         )
+        previous_single_topic = None
         for topic_name, chart_rows in chart_specs:
-            doc.add_heading(topic_name, 2)
+            single = len(chart_rows) == 1
+            if not single or topic_name != previous_single_topic:
+                doc.add_heading(topic_name, 2)
+            previous_single_topic = topic_name if single else None
             png = _chart_png(chart_rows, chart_type=filters.get("chart_type", "auto"))
             from docx.image.image import Image
 
             dimensions = Image.from_blob(png)
             fit_width = min(9.8, 5.9 * dimensions.px_width / dimensions.px_height)
-            doc.add_picture(io.BytesIO(png), width=Inches(fit_width))
+            picture = doc.add_picture(io.BytesIO(png), width=Inches(fit_width))
+            first = chart_rows[0]
+            alt = [first["indicator_name"], first["territory"], first["group"]]
+            if single:
+                alt.extend(
+                    [
+                        first["answer"],
+                        first["period_label"],
+                        _value_with_unit(first),
+                        first["source_name"],
+                    ]
+                )
+            else:
+                alt.append("Значения приведены в таблице отчёта")
+            picture._inline.docPr.set("descr", " · ".join(filter(None, alt)))
 
     doc.add_heading("Источники и версии", 1)
-    sources = OrderedDict()
-    for row in rows:
-        key = (row["source_name"], row["source_url"], source_location(row))
-        sources.setdefault(key, row)
-    for row in sources.values():
+    for row in _grouped_sources(rows):
         _source_reference(doc.add_paragraph(), row)
     # Source conflicts remain inspectable without workflow-status badges in the
     # reporting table. No competing value is selected or recalculated here.
@@ -763,14 +855,7 @@ def render_docx(rows, filters=None, metadata=None):
         doc.add_heading("Примечания к источникам", 2)
         for name, note in conflict_notes:
             doc.add_paragraph(name + ": " + note)
-    doc.add_paragraph(
-        "Версии наблюдений: "
-        + ", ".join(str(v) for v in metadata.get("data_version_ids", []) if v != "")
-    )
-    doc.add_paragraph(
-        "Версии методики: "
-        + json.dumps(metadata.get("method_versions", []), ensure_ascii=False, default=_json_value)
-    )
+    _word_versions(doc, rows, metadata)
     _set_document_font(doc)
     # No cell shading is introduced; topic and block headers use bold text.
     for shade in doc.element.xpath(".//w:shd"):
@@ -930,14 +1015,18 @@ def render_xlsx(rows, filters=None, metadata=None):
     meta = wb.create_sheet("Метаданные")
     meta.append(["Параметр", "Значение"])
     for key, value in {"filters": filters, **metadata}.items():
-        meta.append(
-            [
-                str(key),
-                json.dumps(value, ensure_ascii=False, default=_json_value)
-                if isinstance(value, (dict, list))
-                else str(value),
-            ]
+        text = (
+            json.dumps(value, ensure_ascii=False, default=_json_value)
+            if isinstance(value, (dict, list))
+            else str(value)
         )
+        if len(text.encode("utf-16-le")) <= 2 * 32767:
+            meta.append([str(key), text])
+        else:
+            # Leave room for non-BMP characters, and never let the writer truncate JSON.
+            parts = [text[i : i + 16000] for i in range(0, len(text), 16000)]
+            for number, part in enumerate(parts, 1):
+                meta.append([f"{key} [{number}/{len(parts)}]", part])
     for sheet in wb:
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
@@ -1042,6 +1131,11 @@ def generate_report(rows, filters, author=None):
     # Persist full formula definitions, approval flags and methodology versions.
     # Future edits of a methodology cannot rewrite the released report.
     methods = []
+    formulas = {}
+    for item in Formula.objects.order_by("pk").values(
+        "methodology_id", "indicator__code", "expression"
+    ):
+        formulas.setdefault(item.pop("methodology_id"), []).append(item)
     for method in Methodology.objects.order_by("code", "version"):
         methods.append(
             {
@@ -1052,11 +1146,7 @@ def generate_report(rows, filters, author=None):
                 "description": method.description,
                 "approved": method.approved,
                 "source_publication_id": method.source_id,
-                "formulas": list(
-                    Formula.objects.filter(methodology=method).values(
-                        "indicator__code", "expression"
-                    )
-                ),
+                "formulas": formulas.get(method.pk, []),
             }
         )
     snapshot = build_snapshot(rows, filters, author, method_versions=methods)
