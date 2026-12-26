@@ -127,6 +127,20 @@ class AdapterTests(unittest.TestCase):
             [r["url"] for r in results], ["https://www.cbr.ru/Collection/t6_2026.xlsx"]
         )
 
+    def test_direct_only_uses_the_file_even_when_a_catalog_is_configured(self):
+        source = {
+            "publications_url": "https://example.org/catalog/",
+            "url": "https://example.org/selected.xlsx",
+            "mapping": {"direct_only": True, "published_at": "2026-03-04"},
+        }
+        with patch("monitoring.services.adapters.fetch_url") as fetch:
+            [file] = discover(source)
+            self.assertEqual(file["url"], source["url"])
+            self.assertEqual(file["published_at"], "2026-03-04")
+            with self.assertRaisesRegex(AdapterError, "прямой адрес"):
+                discover({**source, "url": ""})
+            fetch.assert_not_called()
+
     def test_cards_definition_must_be_explicitly_confirmed(self):
         p = self.root / "cards.xlsx"
         Workbook().save(p)

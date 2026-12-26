@@ -130,12 +130,16 @@ def discover(source):
     direct = _attr(source, "url")
     if not page:
         raise AdapterError("Не задан адрес публикаций или файла")
-    if mapping.get("direct_only") or re.search(r"\.(xlsx?|csv|json)(?:[?#]|$)", page, re.I):
+    if mapping.get("direct_only") is True:
+        page = direct or page
+        if not direct and not re.search(r"\.(xlsx?|csv|json)(?:[?#]|$)", page, re.I):
+            raise AdapterError("Для direct_only укажите прямой адрес файла.")
+    if mapping.get("direct_only") is True or re.search(r"\.(xlsx?|csv|json)(?:[?#]|$)", page, re.I):
         return [
             {
                 "url": page,
                 "title": Path(urllib.parse.urlsplit(page).path).name,
-                "published_at": None,
+                "published_at": mapping.get("published_at"),
             }
         ]
     response = fetch_url(page)
@@ -360,15 +364,40 @@ def _cbr_deposits(path, config):
         w.close()
 
 
-def _cbr_cards(path, config):
-    if not config.get("definition_confirmed") or config.get("metric") not in {
-        "total",
-        "debit",
-        "credit",
-    }:
-        raise AdapterError(
-            "Определение карт не согласовано: в реестре значения кредитных карт при названии «расчётные и кредитные». Подтвердите definition_confirmed и metric total/debit/credit"
+def configuration_hold(adapter, config):
+    """The queue, the UI and offline parsing use the same explicit approvals."""
+    if adapter == "cbr_cards" and (
+        config.get("definition_confirmed") is not True
+        or config.get("metric") not in ("total", "debit", "credit")
+    ):
+        return (
+            "Определение карт не согласовано. Выберите все, расчётные или кредитные карты "
+            "и подтвердите выбор в настройках."
         )
+    if adapter in ("rosstat_income", "fns_social"):
+        if config.get("structure_confirmed") is not True:
+            if adapter == "fns_social":
+                return (
+                    "Структура формы не проверена. Сверьте год, строку и графу. "
+                    "Число заявивших вычеты и число получивших их могут различаться."
+                )
+            return "Структура файла не проверена. Сверьте территорию, единицы, кварталы и год."
+        cells = config.get("cells")
+        if (
+            not isinstance(cells, list)
+            or not cells
+            or not all(
+                isinstance(cell, dict) and cell.get("value_cell") and cell.get("period_start")
+                for cell in cells
+            )
+        ):
+            return "Задайте список cells с адресами ячеек и периодами наблюдений."
+    return ""
+
+
+def _cbr_cards(path, config):
+    if reason := configuration_hold("cbr_cards", config):
+        raise AdapterError(reason)
     if config.get("unit") != "тыс. ед.":
         raise AdapterError("Единица территориальной таблицы 6 — тыс. ед.")
     col = {"total": 3, "debit": 4, "credit": 5}[config["metric"]]
@@ -419,14 +448,8 @@ def _cbr_cards(path, config):
 
 def _wide_series(path, config, kind):
     """Explicit headers/cells for offline Rosstat/FNS; never infer unit/period."""
-    if not config.get("structure_confirmed"):
-        raise AdapterError(
-            "Структура этого источника не проверена на доступном официальном файле. Загрузите сохранённый XLSX, задайте cells и structure_confirmed=true после сверки"
-        )
-    if not config.get("cells"):
-        raise AdapterError(
-            "Задайте cells: sheet, value_cell, period_start, period_end, period_kind и period_label"
-        )
+    if reason := configuration_hold(kind, config):
+        raise AdapterError(reason)
     return _generic_xlsx(path, config)
 
 
@@ -619,7 +642,7 @@ PILOT_SOURCES = [
         },
     },
     {
-        "name": "Банк России · карты, таблица 6 · требуется согласование",
+        "name": "Банк России · карты, таблица 6 · Москва",
         "url": "",
         "publications_url": "https://www.cbr.ru/statistics/nps/psrf/",
         "adapter": "cbr_cards",
@@ -631,7 +654,6 @@ PILOT_SOURCES = [
             "unit": "тыс. ед.",
             "definition_confirmed": False,
             "metric": "",
-            "hold_reason": "В реестре название всех карт, но числа соответствуют кредитным. Выберите total/debit/credit и подтвердите определение.",
         },
     },
     {
@@ -647,7 +669,6 @@ PILOT_SOURCES = [
             "unit": "руб./мес.",
             "structure_confirmed": False,
             "cells": [],
-            "hold_reason": "Сервер Росстата возвращает HTTP503. Требуется официальный XLSX для проверки структуры и раздельных квартальных/годовых периодов.",
         },
     },
     {
@@ -663,7 +684,6 @@ PILOT_SOURCES = [
             "unit": "чел.",
             "structure_confirmed": False,
             "cells": [],
-            "hold_reason": "Индекс выпусков доступен, файл Москвы HTTP403. Нужен сохранённый официальный XLSX и сверка строки числа налогоплательщиков, а не суммы вычетов.",
         },
     },
 ]

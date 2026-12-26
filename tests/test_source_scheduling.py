@@ -7,7 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from monitoring.models import LoadRun, Source
-from monitoring.services.workers import schedule_due
+from monitoring.services.workers import claim_run, enqueue_source, execute_run, schedule_due
 
 
 class SourceSchedulingTests(TestCase):
@@ -20,7 +20,7 @@ class SourceSchedulingTests(TestCase):
         cls.editor.user_permissions.add(
             *Permission.objects.filter(
                 content_type__app_label="monitoring",
-                codename__in=["add_observation", "add_source", "change_source"],
+                codename__in=["view_observation", "add_observation", "add_source", "change_source"],
             )
         )
         cls.source = Source.objects.create(
@@ -120,6 +120,71 @@ class SourceSchedulingTests(TestCase):
         self.assertEqual(LoadRun.objects.get(source=self.source).trigger, "manual")
         self.source.refresh_from_db()
         self.assertIsNone(self.source.next_due)
+
+    def test_unconfirmed_sources_do_not_schedule_or_claim_approval_from_text(self):
+        for adapter, settings in [
+            ("cbr_cards", {"definition_confirmed": "false", "metric": "total"}),
+            ("cbr_cards", {"definition_confirmed": True, "metric": ""}),
+            (
+                "fns_social",
+                {
+                    "structure_confirmed": "true",
+                    "cells": [{"value_cell": "B1", "period_start": "2025-01-01"}],
+                },
+            ),
+            ("rosstat_income", {"structure_confirmed": True, "cells": []}),
+        ]:
+            with self.subTest(adapter=adapter, settings=settings):
+                Source.objects.filter(pk=self.source.pk).update(
+                    adapter=adapter, mapping=settings, next_due=self.now
+                )
+                self.assertEqual(schedule_due(self.now), 0)
+                self.source.refresh_from_db()
+                self.assertEqual(self.source.next_due, self.scheduled)
+                response = self.client.get(reverse("monitoring:sources"))
+                self.assertContains(response, "Нужна настройка")
+                self.assertNotContains(response, "Проверить сейчас")
+                self.client.post(reverse("monitoring:enqueue_source", args=[self.source.pk]))
+                self.assertFalse(LoadRun.objects.exists())
+
+    def test_confirmed_source_can_be_scheduled_even_with_legacy_hint(self):
+        Source.objects.filter(pk=self.source.pk).update(
+            adapter="cbr_cards",
+            next_due=self.now,
+            mapping={
+                "metric": "credit",
+                "definition_confirmed": True,
+                "hold_reason": "Старая подсказка",
+            },
+        )
+        self.assertEqual(schedule_due(self.now), 1)
+        response = self.client.get(reverse("monitoring:sources"))
+        self.assertContains(response, "Проверить сейчас")
+        self.assertNotContains(response, "Старая подсказка")
+
+    def test_explicit_pause_prevents_new_jobs_and_stops_pending_run_before_download(self):
+        enqueue_source(self.source)
+        run = claim_run()
+        _ = run.source  # Cache the old settings before the edit.
+        Source.objects.filter(pk=self.source.pk).update(hold_reason="Сверка", next_due=self.now)
+        self.assertEqual(schedule_due(self.now), 0)
+        with patch("monitoring.services.workers.discover") as discover:
+            self.assertEqual(execute_run(run).status, "skipped")
+            discover.assert_not_called()
+        self.assertIn("Сверка", run.log)
+        self.assertIsNone(run.lease_until)
+        self.assertIsNotNone(run.finished_at)
+        self.assertIsNone(claim_run())
+        self.source.refresh_from_db()
+        self.assertEqual(self.source.last_checked, self.now)
+        self.assertEqual(self.source.last_error, "Ошибка предыдущей проверки")
+
+    def test_schedule_is_checked_again_after_job_creation(self):
+        enqueue_source(self.source, trigger="schedule")
+        Source.objects.filter(pk=self.source.pk).update(enabled=False)
+        with patch("monitoring.services.workers.discover") as discover:
+            self.assertEqual(execute_run(claim_run()).status, "skipped")
+            discover.assert_not_called()
 
     def test_scheduling_rolls_back_enqueue_if_saving_due_date_fails(self):
         Source.objects.filter(pk=self.source.pk).update(next_due=self.now)

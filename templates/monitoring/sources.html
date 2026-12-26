@@ -21,109 +21,117 @@
   {% if tab == 'sources' %}
     <div class="source-grid">
       {% for source in sources %}
-        <section class="panel source-card" id="source-{{ source.pk }}">
-          <div class="source-card-heading">
-            <h3>{{ source.name }}</h3>
-            <span class="badge badge-{% if source.status == 'success' %}success{% elif source.last_error %}error{% elif source.enabled %}running{% else %}neutral{% endif %}">
-              {% if source.status == 'success' %}
-                Обновлён
-              {% elif source.last_error %}
-                Ошибка
-              {% elif source.enabled %}
-                Расписание включено
-              {% else %}
-                По запросу
-              {% endif %}
-            </span>
-          </div>
-          {% if source.publications_url %}
-            <a class="source-url"
-               href="{{ source.publications_url }}"
-               target="_blank"
-               rel="noopener noreferrer">Страница публикаций {% icon 'external' %}</a>
-          {% elif source.url %}
-            <a class="source-url"
-               href="{{ source.url }}"
-               target="_blank"
-               rel="noopener noreferrer">Открыть источник {% icon 'external' %}</a>
-          {% endif %}
-          <dl class="source-facts">
-            <div>
-              <dt>Территория</dt>
-              <dd>
-                {{ source.territory }}
-              </dd>
-            </div>
-            <div>
-              <dt>Расписание · {{ source.timezone }}</dt>
-              <dd>
-                {% if source.frequency == 'monthly' %}
-                  {{ source.schedule_day }} числа, {{ source.schedule_time|time:'H:i' }}
-                {% elif source.frequency == 'daily' %}
-                  Ежедневно, {{ source.schedule_time|time:'H:i' }}
+        {% with hold=source.import_block_reason %}
+          <section class="panel source-card" id="source-{{ source.pk }}">
+            <div class="source-card-heading">
+              <h3>{{ source.name }}</h3>
+              <span class="badge badge-{% if hold %}warning{% elif source.status == 'success' %}success{% elif source.last_error %}error{% elif source.enabled and source.frequency != 'manual' %}running{% else %}neutral{% endif %}">
+                {% if source.hold_reason %}
+                  Приостановлен
+                {% elif hold %}
+                  Нужна настройка
+                {% elif source.status == 'success' %}
+                  Обновлён
+                {% elif source.last_error %}
+                  Ошибка
+                {% elif source.enabled and source.frequency != 'manual' %}
+                  Расписание включено
                 {% else %}
                   По запросу
                 {% endif %}
-                {% if not source.enabled %}· выключено{% endif %}
-              </dd>
+              </span>
             </div>
-            <div>
-              <dt>Последняя проверка</dt>
-              <dd>
-                {{ source.last_checked|date:'d.m.Y H:i'|default:'Ещё не проверялся' }}
-              </dd>
-            </div>
-            <div>
-              <dt>Дата публикации</dt>
-              <dd>
-                {{ source.last_publication_date|date:'d.m.Y'|default:'Не указана' }}
-              </dd>
-            </div>
-            <div>
-              <dt>Последнее успешное обновление</dt>
-              <dd>
-                {{ source.last_success|date:'d.m.Y H:i'|default:'Ещё не выполнялось' }}
-              </dd>
-            </div>
-            <div>
-              <dt>Следующая проверка</dt>
-              <dd>
-                {{ source.next_due|date:'d.m.Y H:i'|default:'Не запланирована' }}
-              </dd>
-            </div>
-          </dl>
-          {% if source.hold_reason %}
-            <div class="source-error">
-              <strong>Импорт приостановлен:</strong> {{ source.hold_reason }}
-            </div>
-          {% endif %}
-          {% if not source.hold_reason and source.mapping.hold_reason %}
-            <div class="source-error">
-              <strong>Требуется настройка:</strong> {{ source.mapping.hold_reason }}
-            </div>
-          {% endif %}
-          {% if source.last_error %}
-            <div class="source-error">{{ source.last_error|truncatechars:500 }}</div>
-          {% endif %}
-          <div class="source-card-actions">
-            {% if can_edit %}
-              <form method="post"
-                    action="{% url 'monitoring:enqueue_source' source.pk %}">
-                {% csrf_token %}
-                <button class="button button-secondary button-small" type="submit">
-                  {% icon 'refresh' %} Проверить сейчас
-                </button>
-              </form>
+            {% if source.publications_url %}
+              <a class="source-url"
+                 href="{{ source.publications_url }}"
+                 target="_blank"
+                 rel="noopener noreferrer">Страница публикаций {% icon 'external' %}</a>
+            {% elif source.url %}
+              <a class="source-url"
+                 href="{{ source.url }}"
+                 target="_blank"
+                 rel="noopener noreferrer">Открыть источник {% icon 'external' %}</a>
             {% endif %}
-            {% if can_administer %}
-              <a class="text-button"
-                 href="{% url 'monitoring:source_update' source.pk %}">Настроить</a>
+            <dl class="source-facts">
+              <div>
+                <dt>Территория</dt>
+                <dd>
+                  {{ source.territory }}
+                </dd>
+              </div>
+              <div>
+                <dt>Расписание · {{ source.timezone }}</dt>
+                <dd>
+                  {% if source.frequency == 'monthly' %}
+                    {{ source.schedule_day }} числа, {{ source.schedule_time|time:'H:i' }}
+                  {% elif source.frequency == 'daily' %}
+                    Ежедневно, {{ source.schedule_time|time:'H:i' }}
+                  {% else %}
+                    По запросу
+                  {% endif %}
+                  {% if source.frequency != 'manual' %}
+                    {% if not source.enabled %}
+                      · выключено
+                    {% elif hold %}
+                      · на паузе
+                    {% endif %}
+                  {% endif %}
+                </dd>
+              </div>
+              <div>
+                <dt>Последняя проверка</dt>
+                <dd>
+                  {{ source.last_checked|date:'d.m.Y H:i'|default:'Ещё не проверялся' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Дата публикации</dt>
+                <dd>
+                  {{ source.last_publication_date|date:'d.m.Y'|default:'Не указана' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Последнее успешное обновление</dt>
+                <dd>
+                  {{ source.last_success|date:'d.m.Y H:i'|default:'Ещё не выполнялось' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Следующая проверка</dt>
+                <dd>
+                  {% if hold and source.enabled and source.frequency != 'manual' %}
+                    После снятия паузы
+                  {% else %}
+                    {{ source.next_due|date:'d.m.Y H:i'|default:'Не запланирована' }}
+                  {% endif %}
+                </dd>
+              </div>
+            </dl>
+            {% if hold %}
+              <p class="help-text">{{ hold }}</p>
+            {% elif source.last_error %}
+              <div class="source-error">{{ source.last_error|truncatechars:500 }}</div>
             {% endif %}
-            {% if can_import %}
-              <a class="text-button" href="{% url 'monitoring:imports' %}">Импорт файла</a>
-            {% endif %}
-          </div>
-        </section>
+            <div class="source-card-actions">
+              {% if can_edit and not hold %}
+                <form method="post"
+                      action="{% url 'monitoring:enqueue_source' source.pk %}">
+                  {% csrf_token %}
+                  <button class="button button-secondary button-small" type="submit">
+                    {% icon 'refresh' %} Проверить сейчас
+                  </button>
+                </form>
+              {% endif %}
+              {% if can_administer %}
+                <a class="text-button"
+                   href="{% url 'monitoring:source_update' source.pk %}">Настроить</a>
+              {% endif %}
+              {% if can_import %}
+                <a class="text-button" href="{% url 'monitoring:imports' %}">Импорт файла</a>
+              {% endif %}
+            </div>
+          </section>
+        {% endwith %}
       {% empty %}
         <section class="panel full-width">
           <div class="empty-state">

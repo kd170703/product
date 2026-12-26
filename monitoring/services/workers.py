@@ -44,6 +44,8 @@ def next_due(source, after=None):
 
 
 def enqueue_source(source, user=None, trigger="manual"):
+    if reason := source.import_block_reason:
+        raise ValidationError(reason)
     try:
         with transaction.atomic():
             return LoadRun.objects.create(source=source, requested_by=user, trigger=trigger)
@@ -67,13 +69,16 @@ def schedule_due(now=None):
             )
             if source is None:
                 continue
-            if source.next_due is None:
+            if source.import_block_reason:
+                # Move past this slot without generating repeated incidents or a busy loop.
+                source.next_due = next_due(source, now)
+            elif source.next_due is None:
                 source.next_due = next_due(source, now - timedelta(seconds=1))
             else:
                 if not source.runs.filter(status__in=["queued", "running", "retry"]).exists():
                     enqueue_source(source, trigger="schedule")
+                    count += 1
                 source.next_due = next_due(source, now)
-                count += 1
             source.save(update_fields=["next_due"])
     return count
 
@@ -239,18 +244,33 @@ def execute_run(run):
             cursor.execute("SELECT pg_advisory_unlock(%s,%s)", [170703, source.pk])
 
 
+class _RunPaused(Exception):
+    """A deliberate change of configuration is not a failed download."""
+
+
+def _check_run_allowed(run, source):
+    if reason := source.import_block_reason:
+        raise _RunPaused(reason)
+    if run.trigger == "schedule" and (not source.enabled or source.frequency == "manual"):
+        raise _RunPaused("Расписание выключено.")
+
+
 def _execute_locked(run, source):
     log = []
     result = {"versions_created": 0, "unchanged": 0, "files_checked": 0, "publications_created": 0}
     try:
+        source.refresh_from_db()
+        _check_run_allowed(run, source)
         config = {**source.mapping, "territory": source.territory, "unit": source.unit}
-        # Holding a definition blocks writing, but does not present it as a network failure.
-        if source.hold_reason:
-            raise AdapterError("Импорт приостановлен: " + source.hold_reason)
         if source.adapter == "folder":
             items = _folder_payloads(source)
         else:
             candidates = discover(source)
+            if source.adapter in ("fns_social", "rosstat_income") and len(candidates) > 1:
+                raise AdapterError(
+                    "Найдено несколько выпусков с общей картой ячеек. "
+                    "Выберите один файл и укажите direct_only=true для его периода."
+                )
 
             def online_items():
                 for item in candidates:
@@ -288,6 +308,20 @@ def _execute_locked(run, source):
             run.lease_until = timezone.now() + timedelta(minutes=15)
             run.save(update_fields=["lease_until"])
             with transaction.atomic():
+                current = Source.objects.select_for_update(no_key=True).get(pk=source.pk)
+                _check_run_allowed(run, current)
+                if any(
+                    getattr(current, field) != getattr(source, field)
+                    for field in (
+                        "adapter",
+                        "mapping",
+                        "territory",
+                        "unit",
+                        "url",
+                        "publications_url",
+                    )
+                ):
+                    raise _RunPaused("Настройки изменились во время загрузки. Повторите проверку.")
                 applied = apply_payload(payload, pub)
                 touched = {
                     r.get("indicator_code") or r.get("indicator_key")
@@ -311,6 +345,10 @@ def _execute_locked(run, source):
         source.last_success = run.finished_at
         source.status = "success"
         source.last_error = ""
+    except _RunPaused as exc:
+        run.status = "skipped"
+        run.finished_at = timezone.now()
+        log.append(str(exc))
     except Exception as exc:
         logger.exception("Source processing failed (run=%s source=%s)", run.pk, source.pk)
         message = (
@@ -329,16 +367,17 @@ def _execute_locked(run, source):
         source.last_error = message
     finally:
         with transaction.atomic():
-            source.last_checked = timezone.now()
-            source.save(
-                update_fields=[
-                    "last_checked",
-                    "last_success",
-                    "last_publication_date",
-                    "status",
-                    "last_error",
-                ]
-            )
+            if run.status != "skipped":
+                source.last_checked = timezone.now()
+                source.save(
+                    update_fields=[
+                        "last_checked",
+                        "last_success",
+                        "last_publication_date",
+                        "status",
+                        "last_error",
+                    ]
+                )
             run.result = result
             run.log += "\n".join(log) + "\n"
             run.lease_until = None

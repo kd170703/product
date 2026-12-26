@@ -110,6 +110,12 @@ class Source(models.Model):
         verbose_name_plural = "Источники"
         indexes = [models.Index(fields=["enabled", "next_due"], name="source_due_idx")]
 
+    @property
+    def import_block_reason(self):
+        from .services.adapters import configuration_hold
+
+        return self.hold_reason.strip() or configuration_hold(self.adapter, self.mapping)
+
     def __str__(self):
         return self.name
 
@@ -590,6 +596,7 @@ class LoadRun(models.Model):
             ("queued", "В очереди"),
             ("running", "Выполняется"),
             ("retry", "Повтор"),
+            ("skipped", "Пропущено"),
             ("success", "Успешно"),
             ("error", "Ошибка"),
         ],

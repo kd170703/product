@@ -302,6 +302,39 @@ class WorkerIntegrationTests(TestCase):
         self.source.frequency = "manual"
         self.assertIsNone(next_due(self.source))
 
+    def test_pause_between_download_and_writing_keeps_the_publication_unapplied(self):
+        def pause(url):
+            Source.objects.filter(pk=self.source.pk).update(hold_reason="Пауза")
+            return self.download(self.workbook(14))
+
+        enqueue_source(self.source)
+        with patch("monitoring.services.workers.fetch_url", side_effect=pause):
+            run = execute_run(claim_run())
+        self.assertEqual(run.status, "skipped")
+        self.assertFalse(Observation.objects.exists())
+        self.assertFalse(self.source.publications.get().metadata.get("applied"))
+        self.source.refresh_from_db()
+        self.assertIsNone(self.source.last_success)
+        self.assertEqual(self.source.hold_reason, "Пауза")
+
+    def test_fixed_cells_cannot_be_applied_to_two_releases_with_the_same_period(self):
+        self.source.adapter = "fns_social"
+        self.source.mapping = {
+            "structure_confirmed": True,
+            "cells": [{"sheet": "Лист", "value_cell": "B4", "period_start": "2025-01-01"}],
+        }
+        self.source.save()
+        enqueue_source(self.source)
+        with (
+            patch("monitoring.services.workers.discover", return_value=[{}, {}]),
+            patch("monitoring.services.workers.fetch_url") as fetch,
+            self.assertLogs("monitoring.services.workers", level="ERROR"),
+        ):
+            run = execute_run(claim_run())
+        fetch.assert_not_called()
+        self.assertIn("direct_only", run.log)
+        self.assertFalse(Observation.objects.exists())
+
     def test_schedule_and_worker_tick_operate_with_no_browser(self):
         self.source.next_due = timezone.now() - timedelta(seconds=1)
         self.source.save(update_fields=["next_due"])

@@ -414,6 +414,7 @@ def enqueue_source(request, pk):
         )
     except ValidationError as exc:
         messages.error(request, _error_text(exc))
+        return redirect(reverse("monitoring:sources") + f"#source-{source.pk}")
     return redirect(reverse("monitoring:sources") + "?tab=logs")
 
 
