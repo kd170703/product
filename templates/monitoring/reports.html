@@ -72,13 +72,13 @@
               <div class="form-field report-layout">
                 <label for="word-layout">Форма Word</label>
                 <select id="word-layout" name="word_layout">
-                  <option value="compact">Только темы с данными</option>
+                  <option value="compact">Краткая</option>
                   <option value="full"
                           {% if request.POST.word_layout == 'full' %}selected{% endif %}>
-                    Полная форма из трёх блоков
+                    Полная, три блока
                   </option>
                 </select>
-                <small class="field-help">Все записи попадут в Word и Excel.</small>
+                <small class="field-help">В краткой форме только темы с данными. Excel включает все записи.</small>
               </div>
               <noscript>
                 <label>

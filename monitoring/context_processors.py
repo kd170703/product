@@ -1,3 +1,5 @@
+from django.conf import settings
+
 from .permissions import can_access_source_files
 
 
@@ -12,6 +14,9 @@ def navigation(request):
     return {
         "can_access_source_files": source_access,
         "can_import": can_edit and source_access,
+        "show_gpt": bool(
+            can_edit and source_access and settings.OPENAI_ENABLED and settings.OPENAI_API_KEY
+        ),
         "can_edit": can_edit,
         "can_administer": bool(
             user

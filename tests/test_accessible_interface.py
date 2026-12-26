@@ -141,6 +141,17 @@ class SemanticWorkspaceTests(TestCase):
 
 
 class InterfaceAssetTests(SimpleTestCase):
+    def test_self_hosted_tabular_font_is_in_static_bundle(self):
+        base = Path(finders.find("monitoring/base.css")).read_text(encoding="utf-8")
+        self.assertIn("font-variant-numeric: tabular-nums", base)
+        self.assertIn("--fs-xs: 13px", base)
+        self.assertNotIn("https:", base)
+        font = Path(finders.find("monitoring/fonts/FinCultureText.woff2"))
+        self.assertIn(font.name, base)
+        self.assertEqual(font.read_bytes()[:4], b"wOF2")
+        self.assertLess(font.stat().st_size, 100000)
+        self.assertTrue(font.with_name("OFL.txt").is_file())
+
     def test_stylesheet_font_floor_and_readable_source_files(self):
         css_dir = Path(finders.find("monitoring/app.css")).parent
         sources = [

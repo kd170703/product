@@ -13,6 +13,11 @@
           type="image/png"
           sizes="64x64"
           href="{% static 'monitoring/favicon-64.png' %}">
+    <link rel="preload"
+          href="{% static 'monitoring/fonts/FinCultureText.woff2' %}"
+          as="font"
+          type="font/woff2"
+          crossorigin>
     <link rel="stylesheet" href="{% static 'monitoring/app.css' %}">
     {% block page_styles %}{% endblock %}
     <script defer src="{% static 'monitoring/app.js' %}"></script>
@@ -61,10 +66,12 @@
              {% if active == 'imports' %}class="active" aria-current="page"{% endif %}>{% icon 'upload' %} Импорт данных</a>
           <a href="{% url 'monitoring:reports' %}"
              {% if active == 'reports' %}class="active" aria-current="page"{% endif %}>{% icon 'report' %} Квартальные отчёты</a>
-          <a href="{% url 'monitoring:gpt' %}"
-             {% if active == 'gpt' %}class="active" aria-current="page"{% endif %}>{% icon 'sparkles' %} Помощник GPT</a>
+          {% if show_gpt or active == 'gpt' %}
+            <a href="{% url 'monitoring:gpt' %}"
+               {% if active == 'gpt' %}class="active" aria-current="page"{% endif %}>{% icon 'sparkles' %} Помощник GPT</a>
+          {% endif %}
           <a href="{% url 'monitoring:sources' %}"
-             {% if active == 'sources' %}class="active" aria-current="page"{% endif %}>{% icon 'settings' %} Источники и настройки</a>
+             {% if active == 'sources' %}class="active" aria-current="page"{% endif %}>{% icon 'settings' %} Источники</a>
         </nav>
         <div class="sidebar-bottom">Центр финансовой грамотности</div>
       </aside>

@@ -15,7 +15,7 @@
   padding: var(--space-5) var(--space-3);
   overflow-y: auto;
   border-right: 1px solid #d5e3f5;
-  background: linear-gradient(155deg, #fff, #f7fbff 60%, #e6f0ff);
+  background: var(--surface);
   color: var(--ink);
 }
 
@@ -134,9 +134,7 @@
   flex: 1;
   flex-direction: column;
   margin-left: var(--sidebar-width);
-  background:
-    radial-gradient(ellipse at 97% 0%, #c8dfff, transparent 39rem),
-    radial-gradient(ellipse at 20% 0%, #e1f4ff, transparent 40rem), var(--bg);
+  background: radial-gradient(ellipse at 90% 0%, #e3efff, transparent 35rem), var(--bg);
 }
 
 .topbar {
