@@ -385,8 +385,8 @@ def session(home, mode):
 
 
 def main():
-    if os.name != "nt" or sys.version_info[:2] != (3, 12) or sys.maxsize < 2**32:
-        raise RuntimeError("Локальный запуск требует Windows x64 и Python 3.12 x64.")
+    if os.name != "nt" or not (3, 12) <= sys.version_info[:2] <= (3, 14) or sys.maxsize < 2**32:
+        raise RuntimeError("Локальный запуск требует Windows x64 и Python 3.12–3.14 x64.")
     import msvcrt
 
     os.chdir(ROOT)
@@ -407,7 +407,7 @@ def main():
         binaries(home / "pgdata")
         python = environment(home)
         return subprocess.call(
-            [str(python), "-I", "-B", str(Path(__file__).resolve()), "--ready", mode]
+            [str(python), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()), "--ready", mode]
         )
 
 
