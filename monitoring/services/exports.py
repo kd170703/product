@@ -249,193 +249,16 @@ def _chart_groups(rows):
     return [spec["rows"] for spec in build_chart_specs(rows)]
 
 
-def _single_value_png(row, spec):
-    """Keep a single observation legible without dedicating a page to one bar."""
-    import textwrap
-
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
-    from matplotlib.lines import Line2D
-
-    title = spec["title"]
-    if row["answer"]:
-        title += " — " + spec["labels"][0]
-    context = " · ".join(filter(None, [spec["period"], spec["territory"], spec["group"]]))
-    source = spec["source_name"] or row["source_url"] or source_location(row)
-    title_lines = textwrap.wrap(title, 54)
-    detail_lines = textwrap.wrap(context, 68) + textwrap.wrap("Источник: " + source, 68)
-    unit_lines = textwrap.wrap(str(row["unit"]), 18) if row["unit"] != "%" else []
-    number = _value_with_unit(row) if row["unit"] == "%" else display_value(row)
-    height = 0.30 + max(
-        0.42 + 0.21 * len(unit_lines), 0.26 * len(title_lines) + 0.21 * len(detail_lines)
-    )
-    fig = Figure(figsize=(10, height), dpi=140)
-    canvas = FigureCanvasAgg(fig)
-    fig.add_artist(Line2D([0.232, 0.232], [0.09, 0.91], color="#abcad6", linewidth=1.2))
-
-    def label(x, top, value, size, width, color, weight="normal"):
-        text = fig.text(
-            x,
-            1 - top / height,
-            value,
-            fontsize=size,
-            weight=weight,
-            color=color,
-            va="top",
-            parse_math=False,
-        )
-        # A long identifier or a high-precision value must not spill into the next column.
-        actual = text.get_window_extent(canvas.get_renderer()).width
-        if actual > width * fig.bbox.width:
-            text.set_fontsize(size * width * fig.bbox.width / actual)
-
-    label(0.01, 0.12, number, 23, 0.205, "#145c80", "bold")
-    for i, line in enumerate(unit_lines):
-        label(0.01, 0.54 + i * 0.21, line, 11, 0.205, "#364d60")
-    for i, line in enumerate(title_lines):
-        label(0.26, 0.12 + i * 0.26, line, 13, 0.73, "#192f42", "bold")
-    for i, line in enumerate(detail_lines):
-        label(0.26, 0.12 + len(title_lines) * 0.26 + i * 0.21, line, 11, 0.73, "#364d60")
-    buf = io.BytesIO()
-    canvas.print_png(buf)
-    return buf.getvalue()
-
-
 def _chart_png(rows, chart_type="auto"):
-    """Render the same comparable chart specification used by the application."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    from matplotlib.figure import Figure
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.ticker import MaxNLocator
-    import textwrap
-
-    rows = [normalize_row(row) for row in rows]
-    first = rows[0]
+    """Build the same comparable series as the dashboard, then render locally."""
     from .charts import build_chart_specs
+    from .report_charts import render_png
 
-    specs = build_chart_specs(rows, chart_type=chart_type)
+    records = [normalize_row(row) for row in rows]
+    specs = build_chart_specs(records, chart_type=chart_type)
     if not specs:
         raise ValueError("Для диаграммы нет числовых значений.")
-    spec = specs[0]
-    if len(rows) == 1:
-        return _single_value_png(first, spec)
-    labels = [str(value) for value in spec.get("labels", [])]
-    if spec.get("kind") != "line" and len(labels) == len(rows):
-        labels = [
-            (row["period_label"] or str(row.get("period_end") or "Значение"))
-            if not row["answer"] and label == row["indicator_name"]
-            else label
-            for row, label in zip(rows, labels)
-        ]
-    datasets = spec.get("datasets") or [
-        {"label": spec.get("title", ""), "values": spec.get("values", [])}
-    ]
-    horizontal = spec.get("kind") != "line" and len(datasets) == 1 and len(labels) > 1
-    title = spec.get("title") or first["indicator_name"]
-    title_lines = textwrap.wrap(title, 100)
-    period_text = spec.get("period") or "; ".join(
-        dict.fromkeys(row["period_label"] for row in rows)
-    )
-    source_text = (
-        spec.get("source_name")
-        or first["source_name"]
-        or first["source_url"]
-        or source_location(first)
-        or "Источник не указан"
-    )
-    context = [spec["unit"], spec["territory"]]
-    if spec.get("group"):
-        context.append(f"Группа: {spec['group']}")
-    context.append(period_text)
-    caption = " · ".join(filter(None, context)) + f"\nИсточник: {source_text}"
-    caption_lines = [
-        line for paragraph in caption.splitlines() for line in textwrap.wrap(paragraph, 135)
-    ]
-    title_height = 0.23 * max(1, len(title_lines)) + 0.16
-    caption_height = 0.15 * max(1, len(caption_lines)) + 0.16
-    plot_height = (
-        max(3.2, 0.9 + sum(max(1, len(textwrap.wrap(label, 44))) * 0.21 for label in labels))
-        if horizontal
-        else 3.7
-    )
-    height = title_height + caption_height + plot_height
-    fig = Figure(figsize=(10, height), dpi=130)
-    canvas = FigureCanvasAgg(fig)
-    ax = fig.add_subplot(111)
-    palette = ["#246a92", "#d97c21", "#548a53", "#8c5fa8", "#bd5662", "#5e7b8e"]
-    if horizontal:
-        numbers = [_native_number(value) for value in datasets[0].get("values", [])]
-        bars = ax.barh(
-            range(len(labels)),
-            [float("nan") if value is None else value for value in numbers],
-            color=palette[0],
-            height=0.65,
-        )
-        ax.set_yticks(range(len(labels)), ["\n".join(textwrap.wrap(label, 44)) for label in labels])
-        ax.invert_yaxis()
-        ax.set_xlabel(spec.get("unit", first["unit"]))
-        ax.xaxis.set_major_locator(MaxNLocator(6))
-        if len(labels) <= 16:
-            ax.bar_label(
-                bars,
-                labels=["" if value is None else f"{value:g}" for value in numbers],
-                padding=3,
-                fontsize=8,
-            )
-    else:
-        x_positions = spec.get("x_values") if spec.get("kind") == "line" else None
-        if not x_positions or len(x_positions) != len(labels):
-            x_positions = list(range(len(labels)))
-        width = 0.75 / max(1, len(datasets))
-        for index, dataset in enumerate(datasets):
-            values = [_native_number(value) for value in dataset.get("values", [])]
-            values = values[: len(labels)] + [None] * max(0, len(labels) - len(values))
-            numbers = [float("nan") if value is None else value for value in values]
-            color = palette[index % len(palette)]
-            if spec.get("kind") == "line":
-                ax.plot(
-                    x_positions,
-                    numbers,
-                    color=color,
-                    marker="o",
-                    linewidth=2,
-                    label=dataset.get("label", ""),
-                )
-            else:
-                positions = [
-                    n + (index - (len(datasets) - 1) / 2) * width for n in range(len(labels))
-                ]
-                ax.bar(positions, numbers, width=width, color=color, label=dataset.get("label", ""))
-        tick_indices = (
-            list(range(len(labels)))
-            if len(labels) <= 8
-            else sorted(
-                {0, len(labels) - 1, *range(0, len(labels), max(1, (len(labels) + 6) // 7))}
-            )
-        )
-        ax.set_xticks(
-            [x_positions[i] for i in tick_indices],
-            ["\n".join(textwrap.wrap(labels[i], 20)) for i in tick_indices],
-            rotation=25 if len(labels) > 4 else 0,
-        )
-        ax.set_ylabel(spec.get("unit", first["unit"]))
-        ax.yaxis.set_major_locator(MaxNLocator(6))
-        if len(datasets) > 1:
-            ax.legend(loc="best", fontsize=8)
-    ax.grid(axis="x" if horizontal else "y", alpha=0.18)
-    ax.set_axisbelow(True)
-    for spine in ["top", "right"]:
-        ax.spines[spine].set_visible(False)
-    fig.suptitle("\n".join(title_lines), fontsize=12, fontweight="bold", y=0.99).set_in_layout(
-        False
-    )
-    fig.text(0.02, 0.015, "\n".join(caption_lines), fontsize=8).set_in_layout(False)
-    fig.tight_layout(rect=(0, caption_height / height, 1, 1 - title_height / height))
-    buf = io.BytesIO()
-    canvas.print_png(buf)
-    return buf.getvalue()
+    return render_png(specs[0], display_value(records[0]))
 
 
 def _add_hyperlink(paragraph, label, url):
@@ -796,13 +619,14 @@ def render_docx(rows, filters=None, metadata=None):
 
     chart_specs = []
     from .charts import build_chart_specs
+    from .report_charts import fits_on_page
 
     for topic_name, topic_rows in by_topic.items():
         per_section = {}
         for spec in build_chart_specs(topic_rows, chart_type=filters.get("chart_type", "auto")):
             spec_rows = spec.get("rows") or []
             code = spec_rows[0]["section"] if spec_rows else ""
-            if per_section.get(code, 0) >= MAX_CHARTS_PER_TOPIC_SECTION:
+            if per_section.get(code, 0) >= MAX_CHARTS_PER_TOPIC_SECTION or not fits_on_page(spec):
                 continue
             per_section[code] = per_section.get(code, 0) + 1
             chart_specs.append((topic_name, spec_rows))

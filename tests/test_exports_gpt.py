@@ -346,6 +346,29 @@ class ExportTests(unittest.TestCase):
         self.assertIn("Источник опубликован", values)
         self.assertEqual(sheet.cell(2, 6).value, 0)
 
+    def test_dense_legends_stay_in_the_editable_table(self):
+        from docx import Document
+
+        rows = [
+            {
+                **self.rows[0],
+                "indicator_code": "SURVEY",
+                "section": "sociology",
+                "answer": f"Вариант {option}",
+                "value": str(option),
+                "period_label": f"{year} год",
+                "period_start": f"{year}-01-01",
+                "period_end": f"{year}-12-31",
+            }
+            for option in range(10)
+            for year in (2024, 2025)
+        ]
+        doc = Document(io.BytesIO(render_docx(rows)))
+        self.assertFalse(doc.inline_shapes)
+        cells = [c.text for table in doc.tables for row in table.rows for c in row.cells]
+        for n in range(10):
+            self.assertIn(f"Вариант {n}", " ".join(cells))
+
     def test_sociology_dynamics_keep_answer_series_separate(self):
         from monitoring.services.exports import _chart_png
 
@@ -365,21 +388,67 @@ class ExportTests(unittest.TestCase):
                         "period_end": f"{year}-12-31",
                     }
                 )
-        from matplotlib.axes import Axes
+        from xml.etree import ElementTree as ET
+        from monitoring.services.charts import build_chart_specs
+        from monitoring.services.report_charts import chart_svg
 
-        original = Axes.plot
-        plotted = []
+        spec = build_chart_specs(rows)[0]
+        self.assertEqual([d["values"] for d in spec["datasets"]], [[10, 20], [30, 40]])
+        svg = ET.fromstring(chart_svg(spec, ""))
+        ns = "{http://www.w3.org/2000/svg}"
+        groups = svg.findall(ns + "g")
+        self.assertEqual([g.findtext(ns + "title") for g in groups], ["Карта", "Наличные"])
+        self.assertEqual([len(g.findall(ns + "circle")) for g in groups], [2, 2])
+        self.assertEqual([len(g.findall(ns + "line")) for g in groups], [1, 1])
+        self.assertNotEqual(groups[0].get("fill"), groups[1].get("fill"))
+        self.assertTrue(_chart_png(rows).startswith(b"\x89PNG"))
 
-        def capture(axis, x, y, *args, **kwargs):
-            plotted.append(list(y))
-            return original(axis, x, y, *args, **kwargs)
+    def test_report_graphs_preserve_literal_titles_zero_and_negative_values(self):
+        from xml.etree import ElementTree as ET
+        from monitoring.services.report_charts import chart_svg
+        from monitoring.services.charts import build_chart_specs
+        from monitoring.services.exports import _chart_png
 
-        with patch.object(Axes, "plot", new=capture):
-            content = _chart_png(rows)
-        self.assertTrue(content.startswith(b"\x89PNG"))
-        self.assertIn([10, 20], plotted)
-        self.assertIn([30, 40], plotted)
-        self.assertNotIn([10, 30, 20, 40], plotted)
+        title = 'Доли <июнь> & "июль" в ₽'
+        rows = [
+            dict(self.rows[0], value=v, indicator_name=title, answer=label)
+            for v, label in [(-2, "Первый"), (0, "Второй"), (3, "Третий")]
+        ]
+        spec = build_chart_specs(rows)[0]
+        svg = ET.fromstring(chart_svg(spec, ""))
+        ns = "{http://www.w3.org/2000/svg}"
+        self.assertIn(title, list(svg.itertext()))
+        bars = svg.findall(ns + "rect")
+        self.assertEqual(len(bars), 3)
+        by_answer = dict(zip(spec["labels"], bars, strict=True))
+        negative, zero, positive = (by_answer[key] for key in ("Первый", "Второй", "Третий"))
+        self.assertEqual(float(zero.get("width")), 0)
+        self.assertAlmostEqual(float(negative.get("width")) / float(positive.get("width")), 2 / 3)
+        self.assertAlmostEqual(
+            float(negative.get("x")) + float(negative.get("width")), float(positive.get("x"))
+        )
+        self.assertTrue(_chart_png(rows).startswith(b"\x89PNG"))
+
+    def test_word_does_not_connect_a_missing_response_between_two_dates(self):
+        from xml.etree import ElementTree as ET
+        from monitoring.services.report_charts import chart_svg
+        from monitoring.services.charts import build_chart_specs
+
+        rows = [
+            dict(
+                self.rows[0],
+                value=amount,
+                answer=answer,
+                period_label=str(year),
+                period_start=f"{year}-01-01",
+                period_end=f"{year}-12-31",
+            )
+            for year, answer, amount in [(2023, "А", 1), (2024, "Б", 2), (2025, "А", 3)]
+        ]
+        chart = ET.fromstring(chart_svg(build_chart_specs(rows)[0], ""))
+        ns = "{http://www.w3.org/2000/svg}"
+        self.assertEqual(len(chart.findall(f"{ns}g/{ns}circle")), 3)
+        self.assertEqual(chart.findall(f"{ns}g/{ns}line"), [])
 
     def test_report_title_uses_explicit_calendar_quarter(self):
         from monitoring.services.exports import report_period_label

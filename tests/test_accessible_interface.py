@@ -9,7 +9,6 @@ from django.contrib.auth.models import Permission
 from django.contrib.staticfiles import finders
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
-from PIL import Image
 
 from monitoring.models import Indicator
 from monitoring.services.observations import upsert_observation
@@ -161,9 +160,14 @@ class InterfaceAssetTests(SimpleTestCase):
     def test_brand_assets_are_small_and_have_distinct_favicon(self):
         mascot = Path(finders.find("monitoring/mascot-256.webp"))
         favicon = Path(finders.find("monitoring/favicon-64.png"))
-        with Image.open(mascot) as image:
-            self.assertEqual(image.size, (256, 256))
-        with Image.open(favicon) as image:
-            self.assertEqual(image.size, (64, 64))
+        webp = mascot.read_bytes()
+        self.assertEqual(webp[:4], b"RIFF")
+        self.assertEqual(webp[8:16], b"WEBPVP8X")
+        self.assertEqual(int.from_bytes(webp[24:27], "little") + 1, 256)
+        self.assertEqual(int.from_bytes(webp[27:30], "little") + 1, 256)
+        png = favicon.read_bytes()
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(int.from_bytes(png[16:20], "big"), 64)
+        self.assertEqual(int.from_bytes(png[20:24], "big"), 64)
         self.assertLessEqual(mascot.stat().st_size, 60_000)
         self.assertLessEqual(favicon.stat().st_size, 20_000)
