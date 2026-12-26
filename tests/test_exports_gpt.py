@@ -117,6 +117,27 @@ class ExportTests(unittest.TestCase):
         self.assertIn("Москва, B7", sheet.cell(2, 21).value)
         self.assertEqual(book["Сводка"].cell(3, 2).value, 3)
 
+    def test_excel_does_not_rescan_worksheet_dimensions_per_observation(self):
+        from openpyxl import load_workbook
+        from openpyxl.worksheet.worksheet import Worksheet
+
+        calls = []
+        original = Worksheet.max_row.fget
+
+        def count_scans(sheet):
+            calls.append(sheet.title)
+            return original(sheet)
+
+        rows = [dict(self.rows[0], source_url=f"https://example.org/{i // 2}") for i in range(80)]
+        with patch.object(Worksheet, "max_row", property(count_scans)):
+            data = render_xlsx(rows)
+        self.assertLess(len(calls), len(rows))
+        book = load_workbook(io.BytesIO(data))
+        self.assertEqual(book["Наблюдения"]["T81"].hyperlink.target, "https://example.org/39")
+        self.assertEqual(book["Наблюдения"]["J81"].data_type, "d")
+        self.assertEqual(book["Источники"]["B41"].hyperlink.target, "https://example.org/39")
+        self.assertEqual(book["Источники"]["D41"].data_type, "d")
+
     def test_long_metadata_roundtrips_without_truncating_the_version_list(self):
         from openpyxl import load_workbook
 

@@ -937,7 +937,8 @@ def render_xlsx(rows, filters=None, metadata=None):
         "Ручная поправка",
     ]
     ws.append(headers)
-    for row in rows:
+    # Worksheet.max_row scans the entire cell map. Keep the row number while appending.
+    for row_number, row in enumerate(rows, start=2):
         ws.append(
             [
                 row.get("id"),
@@ -981,12 +982,13 @@ def render_xlsx(rows, filters=None, metadata=None):
             ]
         )
         for idx in (10, 11, 22, 23):
-            ws.cell(ws.max_row, idx).number_format = (
+            ws.cell(row_number, idx).number_format = (
                 "DD.MM.YYYY" if idx != 23 else "DD.MM.YYYY HH:MM"
             )
         if _safe_url(row["source_url"]):
-            ws.cell(ws.max_row, 20).hyperlink = row["source_url"]
-            ws.cell(ws.max_row, 20).style = "Hyperlink"
+            link = ws.cell(row_number, 20)
+            link.hyperlink = row["source_url"]
+            link.style = "Hyperlink"
     sources = wb.create_sheet("Источники")
     sources.append(["Источник", "Ссылка", "Место в исходном файле", "Дата публикации"])
     seen = set()
@@ -1008,10 +1010,12 @@ def render_xlsx(rows, filters=None, metadata=None):
                 _native_date(row["publication_date"]),
             ]
         )
-        sources.cell(sources.max_row, 4).number_format = "DD.MM.YYYY"
+        row_number = len(seen) + 1
+        sources.cell(row_number, 4).number_format = "DD.MM.YYYY"
         if _safe_url(row["source_url"]):
-            sources.cell(sources.max_row, 2).hyperlink = row["source_url"]
-            sources.cell(sources.max_row, 2).style = "Hyperlink"
+            link = sources.cell(row_number, 2)
+            link.hyperlink = row["source_url"]
+            link.style = "Hyperlink"
     meta = wb.create_sheet("Метаданные")
     meta.append(["Параметр", "Значение"])
     for key, value in {"filters": filters, **metadata}.items():
@@ -1027,22 +1031,24 @@ def render_xlsx(rows, filters=None, metadata=None):
             parts = [text[i : i + 16000] for i in range(0, len(text), 16000)]
             for number, part in enumerate(parts, 1):
                 meta.append([f"{key} [{number}/{len(parts)}]", part])
+    header_font = Font(name="Calibri", bold=True)
+    wrapped = Alignment(wrap_text=True, vertical="top")
     for sheet in wb:
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
-        for cell in sheet[1]:
-            cell.font = Font(name="Calibri", bold=True)
-            cell.alignment = Alignment(wrap_text=True, vertical="top")
-        for col in range(1, sheet.max_column + 1):
-            letter = get_column_letter(col)
-            longest = max((len(str(cell.value or "")) for cell in sheet[letter]), default=10)
-            sheet.column_dimensions[letter].width = max(13, min(55, longest + 2))
-        for record in sheet.iter_rows(min_row=2):
-            for cell in record:
-                cell.alignment = Alignment(wrap_text=True, vertical="top")
+        widths = [13] * sheet.max_column
+        for record in sheet.iter_rows():
+            for index, cell in enumerate(record):
+                if cell.row == 1:
+                    cell.font = header_font
+                cell.alignment = wrapped
+                if widths[index] < 55 and cell.value is not None:
+                    widths[index] = max(widths[index], min(55, len(str(cell.value)) + 2))
                 # Avoid workbook formula injection from labels/documents.
                 if cell.data_type == "f":
                     cell.data_type = "s"
+        for col, width in enumerate(widths, start=1):
+            sheet.column_dimensions[get_column_letter(col)].width = width
     output = io.BytesIO()
     wb.save(output)
     return output.getvalue()
