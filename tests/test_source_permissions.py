@@ -20,6 +20,37 @@ def permission(codename):
 
 
 class SourceAccessTests(TestCase):
+    def test_bulk_refresh_only_enqueues_enabled_official_connections_once(self):
+        from monitoring.models import LoadRun
+
+        url = reverse("monitoring:refresh_official")
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.post(url).status_code, 403)
+        self.assertFalse(LoadRun.objects.exists())
+        self.client.force_login(self.editor)
+        self.assertEqual(self.client.get(url).status_code, 405)
+        for _ in range(2):
+            self.assertRedirects(self.client.post(url), reverse("monitoring:sources") + "?tab=logs")
+        self.assertCountEqual(
+            LoadRun.objects.values_list("source__adapter", flat=True),
+            ["cbr_cards", "cbr_deposits", "fns_social"],
+        )
+        self.assertContains(
+            self.client.get(reverse("monitoring:sources") + "?tab=logs"), "data-source-pending"
+        )
+
+    def test_bulk_refresh_skips_paused_or_edited_sites(self):
+        from monitoring.models import LoadRun
+
+        self.client.force_login(self.editor)
+        Source.objects.filter(adapter="cbr_cards").update(hold_reason="Пауза")
+        Source.objects.filter(adapter="cbr_deposits").update(url="https://example.org/other.xlsx")
+        Source.objects.filter(adapter="fns_social").update(enabled=False)
+        self.assertRedirects(
+            self.client.post(reverse("monitoring:refresh_official")), reverse("monitoring:sources")
+        )
+        self.assertFalse(LoadRun.objects.exists())
+
     @classmethod
     def setUpTestData(cls):
         call_command("bootstrap", stdout=StringIO())

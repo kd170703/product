@@ -50,7 +50,8 @@
     });
   });
 
-  if (document.querySelector('[data-import-pending]')) {
+  const pendingSelector = '[data-import-pending], [data-source-pending]';
+  if (document.querySelector(pendingSelector)) {
     const refresh = window.setInterval(async () => {
       if (document.hidden) return;
       try {
@@ -60,7 +61,7 @@
           return;
         }
         const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-        if (!doc.querySelector('[data-import-pending]')) {
+        if (!doc.querySelector(pendingSelector)) {
           window.clearInterval(refresh);
           location.reload();
         }

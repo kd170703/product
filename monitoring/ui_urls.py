@@ -14,6 +14,7 @@ urlpatterns = [
     path("indicators/<int:pk>/delete/", views.indicator_delete, name="indicator_delete"),
     path("sources/", views.sources, name="sources"),
     path("sources/new/", views.source_edit, name="source_create"),
+    path("sources/refresh/", views.refresh_official, name="refresh_official"),
     path("sources/<int:pk>/edit/", views.source_edit, name="source_update"),
     path("sources/<int:pk>/run/", views.enqueue_source, name="enqueue_source"),
     path("topics/new/", views.topic_edit, name="topic_create"),

@@ -191,6 +191,8 @@ def dashboard(request, section=None):
         "chart_pagination_query": chart_query.urlencode(),
         "report_query": urlencode({k: v for k, v in filters.items() if not k.startswith("_")}),
     }
+    if not rows and not section and not context["dashboard_has_filters"]:
+        context["has_official_sources"] = bool(_official_sources())
     if section == "fintest":
         accuracy = payload.get("accuracy", {})
         context["limitation"] = accuracy.get("limitation") or (
@@ -318,6 +320,46 @@ def indicator_edit(request, pk=None):
     )
 
 
+def _official_sources(sources=None):
+    """Keep disabled, manual and custom connections out of a bulk refresh."""
+    from .services.adapters import PILOT_SOURCES
+
+    specs = {spec["adapter"]: spec for spec in PILOT_SOURCES}
+    if sources is None:
+        sources = Source.objects.filter(bootstrap_key__in=list(specs))
+    return [
+        source
+        for source in sources
+        if source.enabled
+        and source.frequency != "manual"
+        and source.bootstrap_key in specs
+        and source.bootstrap_key == source.adapter
+        and source.publications_url == specs[source.adapter]["publications_url"]
+        and source.url == specs[source.adapter]["url"]
+        and not source.import_block_reason
+    ]
+
+
+@require_POST
+@editor_required
+def refresh_official(request):
+    from .services.workers import enqueue_source
+
+    with transaction.atomic():
+        sources = _official_sources(
+            Source.objects.select_for_update().filter(bootstrap_key__isnull=False).order_by("pk")
+        )
+        for source in sources:
+            enqueue_source(source, user=request.user)
+    if not sources:
+        messages.warning(request, "Нет активных официальных источников. Проверьте подключения.")
+        return redirect("monitoring:sources")
+    messages.success(
+        request, f"Источников на проверке — {len(sources)}. Результаты появятся в журнале."
+    )
+    return redirect(reverse("monitoring:sources") + "?tab=logs")
+
+
 @viewer_required
 def sources(request):
     tab = request.GET.get("tab", "sources")
@@ -332,6 +374,7 @@ def sources(request):
     }
     if tab == "sources":
         context["sources"] = Source.objects.all()
+        context["official_count"] = len(_official_sources(context["sources"]))
     elif tab == "indicators":
         search = request.GET.get("q", "").strip()
         indicators = (
@@ -364,6 +407,9 @@ def sources(request):
             "-created_at", "-pk"
         )
         context["runs"] = Paginator(runs, 50).get_page(page)
+        context["checking_sources"] = any(
+            run.status in ("queued", "running", "retry") for run in context["runs"]
+        )
     return render(request, "monitoring/sources.html", context)
 
 

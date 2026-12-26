@@ -43,8 +43,19 @@
           <a class="button button-secondary" href="{{ request.path }}">Сбросить фильтры</a>
         {% elif can_import %}
           <h3>В реестре пока нет наблюдений</h3>
-          <p>Добавьте первое значение или загрузите файл Excel, CSV или JSON.</p>
-          <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импорт данных</a>
+          {% if has_official_sources %}
+            <p>Начните с доступных публикаций по Москве или загрузите собственный файл.</p>
+            <form method="post" action="{% url 'monitoring:refresh_official' %}">
+              {% csrf_token %}
+              <button type="submit" class="button button-primary">
+                {% icon 'refresh' %} Загрузить официальные данные
+              </button>
+              <a class="text-button" href="{% url 'monitoring:imports' %}">Импорт файла</a>
+            </form>
+          {% else %}
+            <p>Добавьте первое значение или загрузите файл Excel, CSV или JSON.</p>
+            <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импорт данных</a>
+          {% endif %}
         {% else %}
           <h3>В реестре пока нет наблюдений</h3>
           <p>Наблюдения появятся после загрузки данных.</p>

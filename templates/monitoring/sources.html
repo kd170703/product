@@ -8,10 +8,20 @@
       <h1>Источники и настройки</h1>
       <p class="page-description">Подключения, паспорта показателей, рубрикатор и журнал обновлений.</p>
     </div>
-    {% if can_administer %}
-      <a class="button button-primary"
-         href="{% url 'monitoring:source_create' %}">{% icon 'plus' %} Добавить источник</a>
-    {% endif %}
+    <div class="heading-actions">
+      {% if can_edit and official_count %}
+        <form method="post" action="{% url 'monitoring:refresh_official' %}">
+          {% csrf_token %}
+          <button type="submit" class="button button-primary">
+            {% icon 'refresh' %} Обновить официальные · {{ official_count }}
+          </button>
+        </form>
+      {% endif %}
+      {% if can_administer %}
+        <a class="button button-secondary"
+           href="{% url 'monitoring:source_create' %}">{% icon 'plus' %} Добавить источник</a>
+      {% endif %}
+    </div>
   </div>
   <nav class="tabs" aria-label="Настройки">
     <a class="{% if tab == 'sources' %}active{% endif %}"
@@ -158,7 +168,10 @@
       {% endfor %}
     </div>
     <div class="notice notice-info">
-      Расписание выполняет отдельный фоновый процесс. Открытый браузер для проверки источников не требуется. Период наблюдения берётся из публикации, а не из даты проверки.
+      Обновления выполняются в фоне, пока работает приложение. Период наблюдения берётся из публикации.
+      {% if can_administer and not show_gpt %}
+        <a href="{% url 'monitoring:gpt' %}">Подключение помощника GPT</a>
+      {% endif %}
     </div>
   {% elif tab == 'indicators' %}
     <section class="panel" id="indicator-list">
@@ -390,8 +403,15 @@
       <div class="panel-heading">
         <div>
           <h2>Журнал обновлений</h2>
-          <p>Задания и повторные попытки, начиная с последних</p>
+          {% if checking_sources %}
+            <p data-source-pending role="status">Идёт проверка. Страница обновится после её завершения.</p>
+            <a href="?tab=logs">Обновить статус</a>
+          {% else %}
+            <p>Задания и повторные попытки, начиная с последних</p>
+          {% endif %}
         </div>
+        <a class="button button-secondary"
+           href="{% url 'monitoring:dashboard' %}">Перейти к данным {% icon 'arrow-right' %}</a>
       </div>
       <div class="table-scroll"
            tabindex="0"
