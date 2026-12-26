@@ -174,17 +174,26 @@ def normalize_period_filters(filters):
         result.pop("start", None)
         result.pop("end", None)
     elif mode == "date":
+        result.pop("period_year", None)
+        result.pop("period_quarter", None)
         if not result.get("start") and not result.get("end"):
             result["_period_error"] = "Укажите хотя бы одну границу диапазона дат."
         for key in ("start", "end"):
-            if result.get(key) and _date(result[key]) is None:
-                result["_period_error"] = "Укажите даты в формате ГГГГ-ММ-ДД."
+            if result.get(key):
+                parsed_date = _date(result[key])
+                if parsed_date is None or len(result[key]) > 10:
+                    result["_period_error"] = "Укажите даты в формате ГГГГ-ММ-ДД."
+                else:
+                    result[key] = parsed_date.isoformat()
         if (
             _date(result.get("start"))
             and _date(result.get("end"))
             and _date(result["start"]) > _date(result["end"])
         ):
             result["_period_error"] = "Начало диапазона не может быть позже конца."
+    if not result.get("_period_error"):
+        for alias in ("year", "quarter", "period"):
+            result.pop(alias, None)
     result["period_mode"] = mode
     if previous_error and not result.get("_period_error"):
         result["_period_error"] = previous_error

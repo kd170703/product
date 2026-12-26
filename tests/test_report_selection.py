@@ -5,9 +5,14 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from monitoring.models import Indicator, ReportSnapshot
-from monitoring.services.exports import _filters_description
-from monitoring.services.observations import apply_correction, upsert_observation
+from monitoring.models import Indicator, ReportSnapshot, Topic
+from monitoring.services.exports import _filters_description, build_snapshot
+from monitoring.services.observations import (
+    apply_correction,
+    upsert_observation,
+    resolve_correction,
+)
+from monitoring.services.selectors import filtered_observations
 
 
 class ReportSelectionTests(TestCase):
@@ -66,14 +71,37 @@ class ReportSelectionTests(TestCase):
 
     @patch("monitoring.services.exports.generate_report")
     def test_confirmed_correction_is_part_of_preview_state(self, generate):
-        from monitoring.services.observations import resolve_correction
-
         correction = apply_correction(self.obs, 4, "value", "Сверка", self.editor)
         upsert_observation(dict(self.row, value=6))
         fields = self.form()
+        self.issue()
         resolve_correction(correction, "correction", "Проверено", self.editor)
         self.assertContains(self.client.post(self.url, fields), "Проверьте обновлённые данные")
+        self.assertContains(self.client.get(self.url, {"compare": "1"}), "Поправка подтверждена")
         generate.assert_not_called()
+
+    def issue(self):
+        filters = {"period_mode": "all"}
+        ReportSnapshot.objects.create(
+            title="Проверка",
+            filters=filters,
+            snapshot=build_snapshot(filtered_observations(filters), filters),
+        )
+
+    @patch("monitoring.services.exports.generate_report")
+    def test_topic_and_indicator_edits_are_visible_even_with_unchanged_values(self, generate):
+        self.issue()
+        fields = self.form()
+        self.obs.indicator.topics.add(Topic.objects.create(name="Новая тема", slug="new"))
+        self.assertContains(self.client.post(self.url, fields), "Проверьте обновлённые данные")
+        current = self.form()
+        Indicator.objects.filter(code="survey").update(name="Новое название")
+        self.assertContains(self.client.post(self.url, current), "Проверьте обновлённые данные")
+        generate.assert_not_called()
+        changes = self.client.get(self.url, {"compare": "1"})
+        self.assertContains(changes, "Изменились темы")
+        self.assertContains(changes, "Изменился паспорт показателя")
+        self.assertEqual(self.client.post(self.url, self.form()).status_code, 302)
 
     def test_empty_date_filter_never_publishes_all_rows(self):
         invalid = {"period_mode": "date", "start": "", "end": ""}

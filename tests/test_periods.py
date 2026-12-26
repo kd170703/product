@@ -54,6 +54,18 @@ class PeriodTests(unittest.TestCase):
         self.assertNotIn("end", f)
         self.assertTrue(matches_period({"period_label": "I квартал 2024"}, f))
 
+    def test_same_selection_has_one_filter_dictionary_for_report_comparisons(self):
+        canonical = normalize_period_filters({"year": "2025", "quarter": "IV"})
+        self.assertEqual(normalize_period_filters({"period": "IV кв. 2025"}), canonical)
+        self.assertEqual(normalize_period_filters(canonical), canonical)
+        self.assertEqual(
+            normalize_period_filters(
+                {"period_mode": "date", "start": "01.02.2025", "year": "2024"}
+            ),
+            {"period_mode": "date", "start": "2025-02-01"},
+        )
+        self.assertIn("_period_error", normalize_period_filters({"end": "2025-01-01oops"}))
+
     def test_quarter_boundaries_include_leap_year(self):
         self.assertEqual(quarter_bounds(2024, 1), (date(2024, 1, 1), date(2024, 3, 31)))
         self.assertEqual(quarter_bounds(2024, 4), (date(2024, 10, 1), date(2024, 12, 31)))

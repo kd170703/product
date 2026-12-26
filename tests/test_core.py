@@ -289,6 +289,11 @@ class AccuracyAndDisplayTests(TestCase):
         self.assertIsNone(result["value"])
         self.assertIn("числ", result["limitation"])
 
+    def test_only_the_display_of_a_recurring_percentage_is_rounded(self):
+        result = weighted_accuracy([self.row(numerator="2", denominator="3")])
+        self.assertEqual(result["display"], "66,67")
+        self.assertEqual(Decimal(result["value"]), Decimal(2) / 3 * 100)
+
     def test_overlapping_periods_of_same_question_cannot_be_added(self):
         result = weighted_accuracy([self.row(), self.row(period_end="2025-06-30")])
         self.assertIsNone(result["value"])

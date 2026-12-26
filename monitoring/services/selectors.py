@@ -289,7 +289,7 @@ def weighted_accuracy(rows):
     result = sum(Decimal(r["numerator"]) for r in usable) / den * 100
     return {
         "value": str(result),
-        "display": display_number(result),
+        "display": display_number(round(result, 2)),
         "numerator": str(sum(Decimal(r["numerator"]) for r in usable)),
         "denominator": str(den),
         "limitation": "",
