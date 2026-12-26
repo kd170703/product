@@ -198,6 +198,7 @@ def _filters_description(filters):
         "territory": "Территория",
         "group": "Группа респондентов",
         "topic": "Тема",
+        "quality": "Статус",
         "section": "Раздел",
         "q": "Поиск",
         "period": "Период",
@@ -215,6 +216,10 @@ def _filters_description(filters):
             return SECTION_NAMES.get(value, value)
         if key == "topic":
             return topic_names.get(value, value)
+        if key == "quality":
+            from .selectors import QUALITY
+
+            return QUALITY.get(value, value)
         if key == "period_mode":
             return {
                 "all": "Все периоды",

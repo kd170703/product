@@ -1,10 +1,36 @@
 """Compare one immutable issue with today's selection only on explicit request."""
 
+import hashlib
+import json
+
 from django.core.paginator import Paginator
 from django.db.models import F, Case, When
 
 from .exports import display_value
-from .selectors import with_unit_conflict
+from .selectors import with_quality, with_unit_conflict
+
+
+def _selection_stamp(filters, versions):
+    """Compare the reviewed selection with the exact rows about to be exported."""
+    digest = hashlib.sha256(json.dumps(filters, sort_keys=True).encode())
+    for pk, version, correction, conflict in versions:
+        digest.update(f"|{pk}:{version}:{correction}:{int(bool(conflict))}".encode())
+    return digest.hexdigest()
+
+
+def preview_stamp(filters, selection):
+    # Keep the header cheap even when the previous report has a large JSON snapshot.
+    versions = with_quality(selection).values_list(
+        "pk", "current_version_id", "applied__pk", "applied__conflict"
+    )
+    return _selection_stamp(filters, versions.iterator(chunk_size=2000))
+
+
+def export_stamp(filters, rows):
+    return _selection_stamp(
+        filters,
+        ((r["id"], r["version_id"], r["correction_id"], r["correction_conflict"]) for r in rows),
+    )
 
 
 def changes_since(report, selection, page_number):

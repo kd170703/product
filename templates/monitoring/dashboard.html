@@ -13,7 +13,14 @@
         {% endif %}
         {% if stats.observations %}
           <a class="button button-primary"
-             href="{% url 'monitoring:reports' %}{% if report_query %}?{{ report_query }}{% endif %}">{% icon 'report' %} Создать отчёт</a>
+             data-report-link
+             href="{% url 'monitoring:reports' %}{% if report_query %}?{{ report_query }}{% endif %}">{% icon 'report' %}
+            {% if can_edit %}
+              Создать отчёт
+            {% else %}
+              Отчёты
+            {% endif %}
+          </a>
         {% endif %}
       </div>
     </header>

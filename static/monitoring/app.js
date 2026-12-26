@@ -88,6 +88,19 @@
   }
 
   const filterPanel = document.querySelector('.dashboard-filters');
+  const reportLink = document.querySelector('[data-report-link]');
+  if (filterPanel && reportLink) {
+    function updateReportLink() {
+      const params = new URLSearchParams();
+      for (const [key, value] of new FormData(filterPanel)) {
+        if (value) params.set(key, value);
+      }
+      reportLink.search = params.toString();
+    }
+    filterPanel.addEventListener('input', updateReportLink);
+    filterPanel.addEventListener('change', updateReportLink);
+    reportLink.addEventListener('click', updateReportLink);
+  }
   const disclosure = filterPanel?.querySelector('.filter-disclosure');
   if (disclosure) {
     disclosure.hidden = false;
@@ -123,6 +136,48 @@
   if (periodMode) {
     periodMode.addEventListener('change', setPeriodMode);
     setPeriodMode();
+  }
+
+  const reportFilters = document.querySelector('.report-filters .filter-panel');
+  if (reportFilters) {
+    const selection = document.querySelector('.report-selection');
+    const publish = selection.querySelector('.report-publish');
+    const canPublish = publish && !publish.disabled;
+    const comparison = document.querySelector('[data-report-compare]');
+    const warning = document.getElementById('report-filter-warning');
+    const fields = [...reportFilters.querySelectorAll('input, select')];
+
+    function changed(field) {
+      if (field.disabled) return false;
+      if (field.tagName === 'SELECT') {
+        const initial = [...field.options].find((option) => option.defaultSelected);
+        return field.value !== (initial || field.options[0]).value;
+      }
+      return field.value !== field.defaultValue;
+    }
+
+    function checkSelection() {
+      const dirty = fields.some(changed);
+      warning.hidden = !dirty;
+      selection.classList.toggle('is-outdated', dirty);
+      if (publish) publish.disabled = !canPublish || dirty;
+      if (comparison) comparison.hidden = dirty;
+      return !dirty;
+    }
+
+    reportFilters.addEventListener('input', checkSelection);
+    reportFilters.addEventListener('change', checkSelection);
+    window.addEventListener('pageshow', () => {
+      setPeriodMode();
+      checkSelection();
+    });
+    selection.querySelector('form')?.addEventListener('submit', (event) => {
+      if (!checkSelection()) {
+        event.preventDefault();
+        reportFilters.querySelector('.filter-apply').focus();
+      }
+    });
+    checkSelection();
   }
 
   const SVG_NS = 'http://www.w3.org/2000/svg';

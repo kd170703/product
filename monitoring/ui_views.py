@@ -596,6 +596,8 @@ def import_detail(request, pk):
 
 @viewer_required
 def reports(request):
+    from .services.report_changes import export_stamp, preview_stamp
+
     filters = _filters(request.POST if request.method == "POST" else request.GET)
     if request.method == "POST":
         require_editor(request.user)
@@ -606,6 +608,11 @@ def reports(request):
             messages.error(
                 request,
                 "Для выбранных фильтров нет наблюдений. Измените срез перед выпуском отчёта.",
+            )
+        elif request.POST.get("selection_stamp") != export_stamp(filters, rows):
+            messages.warning(
+                request,
+                "Состав выборки или версии данных изменились. Проверьте обновлённые данные перед выпуском отчёта.",
             )
         else:
             try:
@@ -630,13 +637,31 @@ def reports(request):
         from .services.report_changes import changes_since
 
         changes = changes_since(previous, selection, request.GET.get("change_page"))
+    rows_count = selection.count()
+    can_publish = request.user.has_perm("monitoring.add_observation")
+    scope = [
+        dict(SECTIONS).get(filters.get("section")),
+        filters.get("indicator"),
+        filters.get("territory"),
+        filters.get("group"),
+        QUALITY.get(filters.get("quality")),
+        f"Поиск «{filters['q']}»" if filters.get("q") else "",
+    ]
+    if filters.get("topic"):
+        topic = Topic.objects.filter(slug=filters["topic"]).first()
+        scope.append(topic.name if topic else filters["topic"])
     return render(
         request,
         "monitoring/reports.html",
         {
             "active": "reports",
             **_filter_context(filters),
-            "rows_count": selection.count(),
+            "rows_count": rows_count,
+            "selection_stamp": preview_stamp(filters, selection)
+            if can_publish and rows_count
+            else "",
+            "report_scope": " · ".join(filter(None, scope)),
+            "period_error": filters.get("_period_error"),
             "unit_conflict": with_unit_conflict(selection)
             .filter(unit_conflict=True)
             .only("pk")

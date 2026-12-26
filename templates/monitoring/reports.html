@@ -11,7 +11,7 @@
     <header class="report-heading">
       <div>
         <h1>Квартальные отчёты</h1>
-        <p>Данные и версия методики фиксируются при выпуске отчёта.</p>
+        <p>Архив хранит данные и версию методики на дату выпуска.</p>
       </div>
       {% if reports %}
         <a class="text-button report-archive-link" href="#report-archive">{% icon 'history' %} К архиву</a>
@@ -23,13 +23,18 @@
         <span class="report-icon">{% icon 'report' %}</span>
         <div>
           <h2 id="report-preparation-title">Новый отчёт</h2>
-          <p>Примените фильтры, чтобы обновить выборку для отчёта.</p>
+          <p>В отчёт войдут все записи по фильтрам. Отметки в реестре влияют только на диаграммы.</p>
         </div>
       </header>
 
       <div class="report-preparation-grid">
         <div class="report-filters">
           {% include 'monitoring/includes/filters.html' %}
+          {% if period_error %}<p class="notice notice-error" role="alert">{{ period_error }}</p>{% endif %}
+          <p class="notice notice-warning"
+             role="status"
+             id="report-filter-warning"
+             hidden>Фильтры изменены. Нажмите «Применить», чтобы обновить выборку.</p>
           {% if filters.period_mode == 'date' %}
             <p class="report-period-note">
               В диапазон входят наблюдения, чей период целиком лежит внутри выбранных дат.
@@ -38,6 +43,10 @@
         </div>
 
         <div class="report-selection">
+          <div class="report-scope">
+            <strong>{{ period_caption }}</strong>
+            {% if report_scope %}<p>{{ report_scope }}</p>{% endif %}
+          </div>
           <dl class="report-selection-count">
             <dt>Наблюдений в выборке</dt>
             <dd>
@@ -51,14 +60,21 @@
             </p>
           {% endif %}
           {% if previous %}
-            <a href="?{{ comparison_query }}#changes">Сравнить с версией № {{ previous.pk }}</a>
+            <a href="?{{ comparison_query }}#changes" data-report-compare>Сравнить с версией № {{ previous.pk }}</a>
           {% endif %}
           {% if can_edit %}
             <form method="post">
               {% csrf_token %}
+              <input type="hidden" name="selection_stamp" value="{{ selection_stamp }}">
               {% for key, value in filters.items %}
                 <input type="hidden" name="{{ key }}" value="{{ value }}">
               {% endfor %}
+              <noscript>
+                <label>
+                  <input type="checkbox" name="confirm_scope" value="yes" required>
+                  Я сверил период и применённые фильтры в блоке выпуска.
+                </label>
+              </noscript>
               <button class="button button-primary report-publish"
                       type="submit"
                       {% if not rows_count %}disabled{% endif %}>

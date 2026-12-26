@@ -174,6 +174,8 @@ def normalize_period_filters(filters):
         result.pop("start", None)
         result.pop("end", None)
     elif mode == "date":
+        if not result.get("start") and not result.get("end"):
+            result["_period_error"] = "Укажите хотя бы одну границу диапазона дат."
         for key in ("start", "end"):
             if result.get(key) and _date(result[key]) is None:
                 result["_period_error"] = "Укажите даты в формате ГГГГ-ММ-ДД."

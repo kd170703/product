@@ -33,22 +33,10 @@
   Квартал
   <select name="period_quarter" id="period-quarter">
     <option value="">Выберите квартал</option>
-    <option value="1" {% if filters.period_quarter == '1' %}selected{% endif %}>
-      I квартал
-      {% if not compact_filters %}· январь–март{% endif %}
-    </option>
-    <option value="2" {% if filters.period_quarter == '2' %}selected{% endif %}>
-      II квартал
-      {% if not compact_filters %}· апрель–июнь{% endif %}
-    </option>
-    <option value="3" {% if filters.period_quarter == '3' %}selected{% endif %}>
-      III квартал
-      {% if not compact_filters %}· июль–сентябрь{% endif %}
-    </option>
-    <option value="4" {% if filters.period_quarter == '4' %}selected{% endif %}>
-      IV квартал
-      {% if not compact_filters %}· октябрь–декабрь{% endif %}
-    </option>
+    <option value="1" {% if filters.period_quarter == '1' %}selected{% endif %}>I квартал</option>
+    <option value="2" {% if filters.period_quarter == '2' %}selected{% endif %}>II квартал</option>
+    <option value="3" {% if filters.period_quarter == '3' %}selected{% endif %}>III квартал</option>
+    <option value="4" {% if filters.period_quarter == '4' %}selected{% endif %}>IV квартал</option>
   </select>
 </label>
 <label class="filter-field filter-date period-field"
