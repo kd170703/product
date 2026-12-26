@@ -24,6 +24,8 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 from openpyxl import load_workbook
 
+from .reporting_series import CARDS, CARDS_PROFILE, FNS, FNS_PROFILE
+
 MAX_BYTES = 25 * 1024 * 1024
 MAX_ROWS = 50000
 MAX_UNCOMPRESSED = 120 * 1024 * 1024
@@ -206,7 +208,35 @@ def discover(source):
         raise AdapterError(
             "На зарегистрированной странице не найдены подходящие публикации; проверьте структуру и правило поиска"
         )
+    if adapter == "fns_social" and mapping.get("profile") == FNS_PROFILE:
+        return _fns_releases(unique.values())
     return sorted(unique.values(), key=lambda c: c["url"])
+
+
+def _fns_releases(candidates):
+    """Keep the most recent dated revision for each income year, never sort by URL."""
+    years = {}
+    for candidate in candidates:
+        match = re.search(r"\bза (20\d{2}) год\b", _norm(candidate["title"]))
+        filename = re.search(r"/77_5ddk_(20\d{2})0101\.xlsx(?:$|[?#])", candidate["url"], re.I)
+        if not match or not filename or int(filename[1]) != int(match[1]) + 1:
+            raise AdapterError("Год в названии выпуска 5-ДДК не согласуется с именем файла.")
+        year = int(match[1])
+        if year < 2024:
+            continue
+        if not candidate.get("published_at"):
+            raise AdapterError(f"ФНС не указала дату выпуска за {year} год. Проверьте редакцию.")
+        years.setdefault(year, []).append(candidate)
+    if not years:
+        raise AdapterError("Нет проверяемых выпусков 5-ДДК начиная с 2024 года.")
+    selected = []
+    for year, releases in sorted(years.items()):
+        newest = max(c["published_at"] for c in releases)
+        latest = [c for c in releases if c["published_at"] == newest]
+        if len(latest) != 1:
+            raise AdapterError(f"Найдено несколько редакций 5-ДДК за {year} год с одной датой.")
+        selected.append({**latest[0], "report_year": year})
+    return selected
 
 
 def _publication_date(text):
@@ -366,6 +396,19 @@ def _cbr_deposits(path, config):
 
 def configuration_hold(adapter, config):
     """The queue, the UI and offline parsing use the same explicit approvals."""
+    profile = config.get("profile")
+    if profile in (CARDS_PROFILE, FNS_PROFILE):
+        cards = profile == CARDS_PROFILE
+        if (
+            adapter != ("cbr_cards" if cards else "fns_social")
+            or config.get("indicator_code") != (CARDS["total"][0] if cards else FNS[0])
+            or _territory(config.get("territory")) != "москва"
+            or config.get("unit") != ("тыс. ед." if cards else "чел.")
+            or (cards and config.get("metric") != "total")
+        ):
+            return "Для проверенного ряда Москвы изменены загрузчик, код, территория или единица."
+    elif profile and adapter in {"cbr_cards", "fns_social"}:
+        return "Неизвестный профиль загрузки. Уточните определение показателя."
     if adapter == "cbr_cards" and (
         config.get("definition_confirmed") is not True
         or config.get("metric") not in ("total", "debit", "credit")
@@ -382,6 +425,8 @@ def configuration_hold(adapter, config):
                     "Число заявивших вычеты и число получивших их могут различаться."
                 )
             return "Структура файла не проверена. Сверьте территорию, единицы, кварталы и год."
+        if adapter == "fns_social" and profile == FNS_PROFILE:
+            return ""
         cells = config.get("cells")
         if (
             not isinstance(cells, list)
@@ -422,8 +467,13 @@ def _cbr_cards(path, config):
             ]
             if len(rows) != 1:
                 raise AdapterError("Территория не найдена или неоднозначна в таблице карт")
-            cell = s.cell(rows[0], col)
             at = _iso(s["A2"].value)
+            if at != _iso(s.title):
+                raise AdapterError("Дата в заголовке таблицы карт отличается от даты листа")
+            if config.get("profile") == CARDS_PROFILE:
+                result.extend(_issued_cards(s, rows[0], at, config))
+                continue
+            cell = s.cell(rows[0], col)
             result.append(
                 _record(
                     config,
@@ -446,10 +496,142 @@ def _cbr_cards(path, config):
         w.close()
 
 
+def _issued_cards(sheet, row, at, config):
+    headers = {
+        "C4": "количество платежных карт",
+        "C5": "всего",
+        "D6": "расчетные",
+        "E6": "кредитные",
+    }
+    if any(_norm(sheet[cell].value) != value for cell, value in headers.items()):
+        raise AdapterError("В таблице 6 изменились заголовки всех карт или их составляющих.")
+    if "эмитирован" not in _norm(sheet["A1"].value):
+        raise AdapterError("В таблице 6 нет заголовка о выпуске карт.")
+    values = {}
+    records = []
+    for metric, col in (("total", 3), ("debit", 4), ("credit", 5)):
+        cell = sheet.cell(row, col)
+        raw, state = _decimal(cell.value)
+        if state != "value":
+            raise AdapterError(f"Не заполнена ячейка {cell.coordinate} таблицы 6.")
+        # Thousand cards, so the smallest physical increment is 0.001.
+        original = Decimal(raw)
+        if not 0 <= original < 10**12:
+            raise AdapterError("Недопустимое количество выпущенных карт.")
+        amount = original.quantize(Decimal("0.001"))
+        if abs(original - amount) > Decimal("0.0000001"):
+            raise AdapterError("Значение таблицы 6 не соответствует целому числу карт.")
+        values[metric] = amount
+        records.append(
+            _record(
+                {**config, "indicator_code": CARDS[metric][0]},
+                amount,
+                at,
+                kind="stock",
+                label=f"На {at}",
+                provenance={
+                    "sheet": sheet.title,
+                    "cell": cell.coordinate,
+                    "metric": metric,
+                    "definition_confirmed": True,
+                    "profile": CARDS_PROFILE,
+                },
+            )
+        )
+    if values["total"] != values["debit"] + values["credit"]:
+        raise AdapterError(f"На {at} итог таблицы 6 не равен сумме расчётных и кредитных карт.")
+    return records
+
+
+def _fns_simplified(path, config):
+    """Read only people granted social deductions under the simplified procedure."""
+    workbook = _workbook(path)
+    try:
+        if "Титульный лист" not in workbook.sheetnames:
+            raise AdapterError("В форме 5-ДДК отсутствует титульный лист.")
+        cover = workbook["Титульный лист"]
+        year_match = re.search(
+            r"декларировании доходов физическими лицами за (20\d{2}) год", _norm(cover["B5"].value)
+        )
+        if not year_match or "5-ддк" not in _norm(cover["F8"].value):
+            raise AdapterError("Не удалось подтвердить форму 5-ДДК или налоговый год.")
+        year = int(year_match[1])
+        if year < 2024 or year != config.get("report_year", year):
+            raise AdapterError("Налоговый год 5-ДДК не соответствует выпуску.")
+        if _norm(cover["C13"].value) != "77" or _norm(cover["D13"].value) not in {
+            "город федерального значения москва",
+            "г. москва",
+            "москва",
+        }:
+            raise AdapterError("В форме 5-ДДК не подтверждена территория Москвы с кодом 77.")
+        old = year == 2024
+        sheet_name, code_col, value_col = ("Раздел 3", "D", "E") if old else ("Раздел 2", "B", "C")
+        if sheet_name not in workbook.sheetnames:
+            raise AdapterError(f"В форме 5-ДДК за {year} год отсутствует лист «{sheet_name}».")
+        sheet = workbook[sheet_name]
+        heading = _norm(sheet["A1"].value)
+        column = _norm(sheet[value_col + "3"].value)
+        year_heading = column if old else heading
+        if (
+            "налоговых вычетов в упрощенном порядке" not in heading
+            or f"по доходам {year} года" not in year_heading
+            or _norm(sheet[code_col + "3"].value) != "код строки"
+            or (
+                not old
+                and column
+                != "количество налогоплательщиков, которым предоставлены налоговые вычеты (чел.)"
+            )
+        ):
+            raise AdapterError("В 5-ДДК изменились заголовки раздела, год или единица измерения.")
+        matches = [c.row for c in sheet[code_col] if _norm(c.value) == "3050"]
+        if len(matches) != 1:
+            raise AdapterError("В разделе упрощённых вычетов нужна одна строка с кодом 3050.")
+        row = matches[0]
+        label = _norm(sheet[f"A{row}"].value)
+        if not all(
+            token in label
+            for token in (
+                "социальные налоговые вычеты",
+                "предоставлен",
+                "221.1",
+                "219",
+                "в упрощенном порядке",
+            )
+        ) or (
+            old
+            and not (label.startswith("количество налогоплательщиков") and label.endswith("(чел.)"))
+        ):
+            raise AdapterError("Изменилось определение получателей в строке 3050 формы 5-ДДК.")
+        cell = sheet[f"{value_col}{row}"]
+        number, state = _decimal(cell.value)
+        if state != "value" or not 0 <= Decimal(number) < 10**10 or Decimal(number) % 1:
+            raise AdapterError("В строке 3050 требуется целое число получателей вычета.")
+        return [
+            _record(
+                config,
+                number,
+                f"{year}-01-01",
+                f"{year}-12-31",
+                label=f"{year} год",
+                provenance={
+                    "sheet": sheet.title,
+                    "cell": cell.coordinate,
+                    "row_code": "3050",
+                    "profile": FNS_PROFILE,
+                    "report_year": year,
+                },
+            )
+        ]
+    finally:
+        workbook.close()
+
+
 def _wide_series(path, config, kind):
     """Explicit headers/cells for offline Rosstat/FNS; never infer unit/period."""
     if reason := configuration_hold(kind, config):
         raise AdapterError(reason)
+    if kind == "fns_social" and config.get("profile") == FNS_PROFILE:
+        return _fns_simplified(path, config)
     return _generic_xlsx(path, config)
 
 
@@ -708,11 +890,12 @@ PILOT_SOURCES = [
         "territory": "Москва",
         "unit": "тыс. ед.",
         "mapping": {
-            "indicator_code": "cbr_cards_moscow",
+            "indicator_code": CARDS["total"][0],
+            "profile": CARDS_PROFILE,
             "territory": "Москва",
             "unit": "тыс. ед.",
-            "definition_confirmed": False,
-            "metric": "",
+            "definition_confirmed": True,
+            "metric": "total",
         },
     },
     {
@@ -738,11 +921,11 @@ PILOT_SOURCES = [
         "territory": "Москва",
         "unit": "чел.",
         "mapping": {
-            "indicator_code": "fns_social_moscow",
+            "indicator_code": FNS[0],
+            "profile": FNS_PROFILE,
             "territory": "Москва",
             "unit": "чел.",
-            "structure_confirmed": False,
-            "cells": [],
+            "structure_confirmed": True,
         },
     },
 ]

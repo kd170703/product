@@ -6,6 +6,7 @@ from django.db.models import Q
 from monitoring.models import Indicator, Methodology, Source, Topic
 from monitoring.services.adapters import PILOT_SOURCES
 from monitoring.services.registry_parser import TOPICS
+from monitoring.services.reporting_series import CARDS, CARDS_PROFILE, FNS, FNS_PROFILE
 from monitoring.services.workers import next_due
 
 PILOT_INDICATORS = {
@@ -14,21 +15,26 @@ PILOT_INDICATORS = {
         "Объём вкладов физических лиц без учёта счетов эскроу",
         "savings",
     ),
-    "cbr_cards": (
-        "statistics-11c84a45744e957b8a96",
-        "Количество расчётных и кредитных карт: определение требует сверки",
-        "money",
-    ),
+    "cbr_cards": (*CARDS["total"][:2], "money"),
     "rosstat_income": (
         "statistics-bff71aaa4044235797c4",
         "Среднедушевые денежные доходы населения Москвы",
         "budget",
     ),
-    "fns_social": (
-        "statistics-8ce8b86021089b039f87",
-        "Число налогоплательщиков, заявивших социальные налоговые вычеты",
-        "tax",
-    ),
+    "fns_social": (*FNS[:2], "tax"),
+}
+
+LEGACY_MAPPINGS = {
+    "cbr_cards": {
+        "indicator_code": "statistics-11c84a45744e957b8a96",
+        "definition_confirmed": False,
+        "metric": "",
+    },
+    "fns_social": {
+        "indicator_code": "statistics-8ce8b86021089b039f87",
+        "structure_confirmed": False,
+        "cells": [],
+    },
 }
 
 EDITOR_PERMISSIONS = [
@@ -53,6 +59,11 @@ class Command(BaseCommand):
     help = "Создать недостающие справочники, роли и пилотные источники."
 
     def add_arguments(self, parser):
+        parser.add_argument(
+            "--update-sources",
+            action="store_true",
+            help="Подключить проверенные ряды вместо исходных незаполненных шаблонов карт и ФНС",
+        )
         parser.add_argument(
             "--reset-roles", action="store_true", help="Восстановить стандартные права трёх групп"
         )
@@ -92,23 +103,33 @@ class Command(BaseCommand):
                     "enabled": True,
                     "frequency": "monthly",
                 },
-                indicator_code=code,
+                indicator_code=LEGACY_MAPPINGS.get(adapter, {}).get("indicator_code", code),
             )
             if source is None:
                 continue
 
-            indicator, created = Indicator.objects.get_or_create(
-                code=code,
-                defaults={
-                    "name": name,
-                    "section": "statistics",
-                    "unit": source.unit,
-                    "period_kind": "stock" if adapter.startswith("cbr_") else "flow",
-                    "source": source,
-                },
-            )
-            if created:
-                indicator.topics.add(topics[topic_slug])
+            series = [(code, name, "")]
+            if adapter in LEGACY_MAPPINGS:
+                if options["update_sources"]:
+                    self._upgrade_default(source, spec)
+                expected = CARDS_PROFILE if adapter == "cbr_cards" else FNS_PROFILE
+                if source.adapter != adapter or source.mapping.get("profile") != expected:
+                    continue
+                series = CARDS.values() if adapter == "cbr_cards" else [FNS]
+            for series_code, title, definition in series:
+                indicator, created = Indicator.objects.get_or_create(
+                    code=series_code,
+                    defaults={
+                        "name": title,
+                        "definition": definition,
+                        "section": "statistics",
+                        "unit": source.unit,
+                        "period_kind": "stock" if adapter.startswith("cbr_") else "flow",
+                        "source": source,
+                    },
+                )
+                if created:
+                    indicator.topics.add(topics[topic_slug])
 
         self._ensure_source(
             "registry_folder",
@@ -133,6 +154,28 @@ class Command(BaseCommand):
             },
         )
         self.stdout.write(self.style.SUCCESS("Начальная настройка завершена."))
+
+    def _upgrade_default(self, source, spec):
+        """Only upgrade untouched, unused templates. Never relabel a historical series."""
+        old = {
+            **LEGACY_MAPPINGS[spec["adapter"]],
+            "unit": spec["unit"],
+            "territory": spec["territory"],
+        }
+        source.refresh_from_db(from_queryset=Source.objects.select_for_update())
+        if (
+            source.mapping != old
+            or source.hold_reason
+            or any(
+                getattr(source, key) != spec[key]
+                for key in ("adapter", "url", "publications_url", "territory", "unit")
+            )
+            or source.publications.exists()
+        ):
+            return
+        source.mapping = spec["mapping"].copy()
+        source.save(update_fields=["mapping"])
+        self.stdout.write(f"Подключён проверенный ряд «{source.name}».")
 
     def _ensure_source(self, key, defaults, *, indicator_code=None):
         source = Source.objects.filter(bootstrap_key=key).first()

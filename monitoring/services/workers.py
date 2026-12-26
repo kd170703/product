@@ -2,6 +2,7 @@
 
 import calendar
 import hashlib
+import json
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -14,6 +15,7 @@ from django.db.models import Q
 from django.utils import timezone
 from monitoring.models import Source, LoadRun, Publication
 from .adapters import discover, fetch_url, parse_file, AdapterError
+from .reporting_series import FNS_PROFILE
 from .importer import register_definitions, validate_preview, indicator_map, process_next_import
 from .observations import write_observations, parse_date
 from .calculations import recompute_formulas
@@ -266,7 +268,12 @@ def _execute_locked(run, source):
             items = _folder_payloads(source)
         else:
             candidates = discover(source)
-            if source.adapter in ("fns_social", "rosstat_income") and len(candidates) > 1:
+            dated_fns = source.adapter == "fns_social" and config.get("profile") == FNS_PROFILE
+            if (
+                source.adapter in ("fns_social", "rosstat_income")
+                and len(candidates) > 1
+                and not (dated_fns and all(c.get("report_year") for c in candidates))
+            ):
                 raise AdapterError(
                     "Найдено несколько выпусков с общей картой ячеек. "
                     "Выберите один файл и укажите direct_only=true для его периода."
@@ -274,6 +281,22 @@ def _execute_locked(run, source):
 
             def online_items():
                 for item in candidates:
+                    file_config = dict(config)
+                    if dated_fns and (year := item.get("report_year")):
+                        file_config["report_year"] = year
+                        if source.publications.filter(
+                            metadata__applied=True,
+                            metadata__report_year=year,
+                            published_at__gt=item["published_at"],
+                        ).exists():
+                            raise AdapterError(
+                                f"За {year} год уже загружена более новая редакция 5-ДДК."
+                            )
+                    mapping_hash = hashlib.sha256(
+                        json.dumps(
+                            [source.adapter, file_config], sort_keys=True, ensure_ascii=False
+                        ).encode()
+                    ).hexdigest()
                     run.lease_until = timezone.now() + timedelta(minutes=15)
                     run.save(update_fields=["lease_until"])
                     download = fetch_url(item["url"])
@@ -291,10 +314,17 @@ def _execute_locked(run, source):
                     )
                     result["files_checked"] += 1
                     result["publications_created"] += int(new)
-                    if not new and pub.metadata.get("applied"):
+                    if (
+                        not new
+                        and pub.metadata.get("applied")
+                        and pub.metadata.get("mapping_hash", mapping_hash) == mapping_hash
+                    ):
                         log.append(f"Без изменений: {item['url']} ({pub.checksum[:12]})")
                         continue
-                    records = parse_file(pub.file.path, source.adapter, config)
+                    records = parse_file(pub.file.path, source.adapter, file_config)
+                    pub.metadata["mapping_hash"] = mapping_hash
+                    if dated_fns:
+                        pub.metadata["report_year"] = records[0]["provenance"]["report_year"]
                     for record in records:
                         record["provenance"] = {
                             **record.get("provenance", {}),
