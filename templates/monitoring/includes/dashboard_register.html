@@ -15,15 +15,7 @@
     </div>
   {% endif %}
   <div class="panel data-panel">
-    <div class="panel-heading">
-      <h2 id="register-title">Реестр наблюдений</h2>
-      <div class="register-actions">
-        {% if can_edit %}
-          <a class="button button-secondary button-small"
-             href="{% url 'monitoring:observation_create' %}">{% icon 'plus' %} Добавить значение</a>
-        {% endif %}
-      </div>
-    </div>
+    <h2 class="sr-only" id="register-title">Реестр наблюдений</h2>
     {% if rows %}
       {% include 'monitoring/includes/data_table.html' %}
       <div class="table-pagination">
@@ -45,14 +37,16 @@
     {% else %}
       <div class="dashboard-empty">
         <span class="dashboard-empty-icon" aria-hidden="true">{% icon 'database' %}</span>
-        <h3>Данных пока нет</h3>
         {% if dashboard_has_filters %}
+          <h3>По этим фильтрам записей нет</h3>
           <p>Попробуйте другой период, территорию или поисковый запрос.</p>
           <a class="button button-secondary" href="{{ request.path }}">Сбросить фильтры</a>
         {% elif can_import %}
-          <p>Загрузите Excel, чтобы проверить значения и построить диаграммы.</p>
-          <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импортировать Excel</a>
+          <h3>В реестре пока нет наблюдений</h3>
+          <p>Добавьте первое значение или загрузите файл Excel, CSV или JSON.</p>
+          <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импорт данных</a>
         {% else %}
+          <h3>В реестре пока нет наблюдений</h3>
           <p>Наблюдения появятся после загрузки данных.</p>
         {% endif %}
       </div>

@@ -1342,7 +1342,7 @@
 
   .observations-table thead {
     position: relative;
-    padding: var(--space-2) var(--space-3);
+    padding: 0 var(--space-2);
     background: var(--surface-soft);
   }
 
@@ -1377,30 +1377,26 @@
   }
 
   .observations-table tbody {
-    padding: var(--space-3);
+    padding: 0;
   }
 
   .observations-table tbody tr {
     display: grid;
-    grid-template-columns: 1fr;
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    margin-bottom: var(--space-3);
+    grid-template-columns: var(--control-height) minmax(0, 1fr);
+    column-gap: var(--space-1);
+    padding: var(--space-3) var(--space-3) var(--space-1) var(--space-2);
+    border-top: 1px solid var(--line);
     background: var(--surface);
-  }
-
-  .observations-table tbody tr:last-child {
-    margin-bottom: 0;
   }
 
   .observations-table tbody td {
     display: grid;
     min-width: 0;
     max-width: none;
-    grid-template-columns: minmax(88px, 0.35fr) minmax(0, 1fr);
-    gap: var(--space-3);
-    padding: var(--space-2) 0;
+    grid-column: 1 / -1;
+    grid-template-columns: 82px minmax(0, 1fr);
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-1) 0 var(--space-1) var(--space-2);
     border: 0;
     white-space: normal;
     overflow-wrap: anywhere;
@@ -1423,6 +1419,8 @@
 
   .observations-table tbody .indicator-cell {
     display: block;
+    grid-column: 2;
+    padding: 0 0 var(--space-1);
   }
 
   .observations-table tbody .indicator-cell::before {
@@ -1441,7 +1439,7 @@
   }
 
   .observations-table tbody .number-cell::before {
-    min-width: 88px;
+    min-width: 82px;
   }
 
   .observations-table tbody .number-cell strong {
@@ -1455,9 +1453,15 @@
 
   .observations-table tbody .selection-cell {
     display: flex;
-    width: 100%;
-    align-items: center;
-    justify-content: space-between;
+    width: auto;
+    grid-column: 1;
+    align-items: start;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .observations-table tbody .selection-cell::before {
+    display: none;
   }
 
   .observations-table tbody td:last-child {

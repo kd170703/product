@@ -79,7 +79,7 @@
           {% if user.is_authenticated %}
             <details class="account">
               <summary class="account-toggle">
-                <span class="avatar" aria-hidden="true">{{ user.username|first|upper }}</span>
+                <span class="avatar" aria-hidden="true">{{ user.get_full_name|default:user.username|first|upper }}</span>
                 <span class="account-name">{{ user.get_full_name|default:user.username }}</span>
                 <span class="sr-only">Меню аккаунта</span>
               </summary>

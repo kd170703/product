@@ -106,6 +106,15 @@ class SemanticWorkspaceTests(TestCase):
         self.assertIsNotNone(checkbox)
         self.assertTrue(checkbox.get("aria-label"))
         self.assertIsNotNone(checkbox.find_parent("label", class_="selection-control"))
+        history = rows[0].select_one("a.row-arrow")
+        self.assertIn(history.get_text(strip=True), history["aria-label"])
+        self.assertEqual(soup.h1.get_text(" ", strip=True), "Обзор мониторинга")
+
+    def test_log_scroll_region_can_receive_keyboard_focus(self):
+        response = self.client.get(reverse("monitoring:sources"), {"tab": "logs"})
+        region = BeautifulSoup(response.content, "html.parser").select_one(".table-scroll")
+        self.assertEqual(region["tabindex"], "0")
+        self.assertEqual(region["aria-label"], "Журнал обновлений")
 
     def test_interactive_chart_container_is_group_and_not_an_image(self):
         soup = BeautifulSoup(

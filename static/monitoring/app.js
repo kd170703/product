@@ -5,12 +5,16 @@
   const sidebar = document.getElementById('sidebar');
   if (toggle && sidebar) {
     const closeButton = sidebar.querySelector('.sidebar-close');
+    const workspace = document.querySelector('.workspace');
+    const mobileMenu = window.matchMedia('(max-width: 900px)');
     function setSidebarOpen(open) {
+      if (workspace) workspace.inert = open;
       if (!open && sidebar.contains(document.activeElement)) toggle.focus();
       sidebar.classList.toggle('is-open', open);
       toggle.setAttribute('aria-expanded', String(open));
       if (open) closeButton?.focus();
     }
+    mobileMenu.addEventListener('change', () => setSidebarOpen(false));
     toggle.addEventListener('click', () => {
       setSidebarOpen(!sidebar.classList.contains('is-open'));
     });
@@ -998,6 +1002,8 @@
 
   function syncDashboardView({ selectionOnly = false } = {}) {
     const activeHash = location.hash === chartHash ? chartHash : registerHash;
+    const addValue = document.querySelector('.register-add');
+    if (addValue) addValue.hidden = activeHash !== registerHash;
     viewLinks.forEach((link) => {
       const active = link.hash === activeHash;
       document.getElementById(link.hash.slice(1)).hidden = !active;

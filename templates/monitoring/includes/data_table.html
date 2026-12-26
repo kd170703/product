@@ -39,20 +39,18 @@
             <a class="indicator-link"
                href="{% url 'monitoring:observation_detail' row.id %}">{{ row.indicator_name }}</a>
             {% if row.answer %}<div class="cell-meta">{{ row.answer }}</div>{% endif %}
-            {% if row.group %}<div class="cell-meta">{{ row.group }}</div>{% endif %}
-            {% if active == 'dashboard' or row.indicator_code %}
-              <div class="cell-meta">
-                {% if active == 'dashboard' %}
-                  {{ row.section_label }}
-                  {% if row.indicator_code %}·{% endif %}
-                {% endif %}
-                {{ row.indicator_code }}
-              </div>
-            {% endif %}
+            <div class="cell-meta">
+              {% if row.group %}{{ row.group }} ·{% endif %}
+              {% if active == 'dashboard' %}{{ row.section_label }} ·{% endif %}
+              {{ row.indicator_code }}
+            </div>
           </td>
           <td class="number-cell" data-label="Значение" role="cell">
             <strong class="{% if row.data_state != 'value' %}muted{% endif %}">{{ row.value_display }}</strong>
-            {% if not row.unit_conflict %}<small>{{ row.unit }}</small>{% endif %}
+            {% if row.data_state == 'value' %}<small>{{ row.unit }}</small>{% endif %}
+            {% if row.status == 'conflict' or row.status == 'pending' and row.data_state == 'value' %}
+              <span class="row-status badge badge-{{ row.status_class }}">{{ row.status_label }}</span>
+            {% endif %}
             {% if row.has_correction %}<span class="correction-label">Ручная поправка</span>{% endif %}
           </td>
           <td class="nowrap" data-label="Период" role="cell">{{ row.period_label|default:'Не указан' }}</td>

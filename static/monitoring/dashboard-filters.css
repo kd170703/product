@@ -16,14 +16,14 @@
 
 .dashboard-filters .filter-field {
   min-width: 0;
-  flex: 1 1 min(100%, 9.25rem);
+  flex: 1 1 min(100%, 8rem);
   gap: var(--space-1);
   font-size: var(--fs-xs);
   font-weight: 600;
 }
 
 .dashboard-filters .filter-search {
-  flex: 3 1 min(100%, 12rem);
+  flex: 3 1 min(100%, 10rem);
 }
 
 .dashboard-filters .filter-field :is(input, select) {
@@ -76,6 +76,13 @@
 
 .dashboard-filter-actions .filter-reset {
   margin: 0;
+}
+
+@media (width >= 1100px) {
+  .dashboard-filter-options,
+  .dashboard-filter-actions {
+    gap: var(--space-1);
+  }
 }
 
 @media (width <= 560px) {

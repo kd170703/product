@@ -17,7 +17,7 @@
             aria-expanded="true"
             aria-controls="dashboard-fields"
             hidden>
-      {% icon 'filter' %} Фильтры · {{ period_caption }}
+      {% icon 'filter' %} <span>Фильтры · {{ period_caption|cut:' года' }}</span>
       <span data-filter-toggle>Скрыть</span>
     </button>
     <div class="dashboard-filter-row" id="dashboard-fields">
@@ -27,11 +27,10 @@
         <details class="dashboard-filter-details"
                  {% if filters.topic or filters.territory or filters.group %}open{% endif %}>
           <summary>
-            {% if respondent_groups or filters.group %}
-              Тема, территория и группа
-            {% else %}
-              Тема и территория
-            {% endif %}
+            Ещё фильтры
+            <span class="sr-only">Тема, территория
+              {% if respondent_groups or filters.group %}, группа{% endif %}
+            </span>
           </summary>
           <div class="dashboard-filter-scope">
             {% include "monitoring/includes/filter_scope_fields.html" %}

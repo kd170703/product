@@ -1,7 +1,5 @@
 <section class="dashboard-charts" id="charts" aria-labelledby="charts-title">
-  <div class="section-heading">
-    <h2 id="charts-title">Диаграммы</h2>
-  </div>
+  <h2 class="sr-only" id="charts-title">Диаграммы</h2>
   {% if stats.observations %}
     <details class="panel chart-builder"
              id="chart-builder"
@@ -52,7 +50,7 @@
         <a class="button button-secondary" href="{{ request.path }}#charts">Сбросить фильтры</a>
       {% elif can_import %}
         <p>Диаграммы появятся после подтверждения импорта.</p>
-        <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импортировать Excel</a>
+        <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импорт данных</a>
       {% endif %}
     </div>
   {% endif %}
