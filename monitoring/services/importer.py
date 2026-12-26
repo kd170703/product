@@ -251,14 +251,25 @@ def parse_batch(batch, name, *, paged=False):
             for item in payload.get("files", []):
                 item["name"] = canonical_name
         elif source is not None:
-            payload = {
-                "observations": parse_file(
-                    batch.file.path,
-                    source.adapter,
-                    {**source.mapping, "territory": source.territory, "unit": source.unit},
-                ),
-                "issues": [],
-            }
+            config = {**source.mapping, "territory": source.territory, "unit": source.unit}
+            if (
+                source.adapter == "rosstat_income"
+                and config.get("structure_confirmed") is False
+                and not config.get("cells")
+                and not source.hold_reason.strip()
+            ):
+                from .rosstat_preview import review_saved_income
+
+                payload = {
+                    "observations": review_saved_income(batch.file.path, config),
+                    "issues": [],
+                    "income_review": True,
+                }
+            else:
+                payload = {
+                    "observations": parse_file(batch.file.path, source.adapter, config),
+                    "issues": [],
+                }
         else:
             payload = generic_preview(batch.file.path)
         batch.preview = validate_preview(payload)
@@ -406,6 +417,8 @@ def confirm_batch(batch, user):
         content = batch.file.read()
         batch.file.close()
         checksum = hashlib.sha256(content).hexdigest()
+        if batch.checksum and checksum != batch.checksum:
+            raise ValidationError("Исходный файл изменился после проверки. Загрузите его повторно.")
         publication = Publication.objects.filter(source=source, url="", checksum=checksum).first()
         if not publication:
             publication = Publication(
@@ -430,7 +443,7 @@ def confirm_batch(batch, user):
             for x in r.get("issues", [])
         ]
         # A proposal is always explicitly reviewed; presence of source warnings remains visible.
-        if batch.kind == "gpt":
+        if batch.kind == "gpt" or payload.get("income_review"):
             r["status"] = "pending"
         if r.get("question_key") in qvs:
             r["question_version_id"] = qvs[r["question_key"]].pk

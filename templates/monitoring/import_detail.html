@@ -88,6 +88,12 @@
           </p>
           <a class="button button-secondary" href="{{ request.path }}">Обновить статус</a>
         {% elif batch.status == 'preview' %}
+          {% if preview.income_review %}
+            <p class="notice notice-warning">
+              Сверьте лист, ячейки, годы и кварталы с файлом Росстата.
+              После импорта значения получат статус «Ждёт проверки». Расписание останется на паузе.
+            </p>
+          {% endif %}
           <p>
             {% if errors %}
               Исправьте ошибки в файле и загрузите его повторно.

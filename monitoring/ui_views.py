@@ -498,7 +498,12 @@ def resolve_issue(request, pk):
 
 @viewer_required
 def imports(request):
-    form = ImportForm(request.POST or None, request.FILES or None)
+    source_id = request.GET.get("source", "")
+    selected_source = None
+    if source_id.isascii() and source_id.isdecimal() and len(source_id) <= 18:
+        selected_source = Source.objects.exclude(adapter="folder").filter(pk=source_id).first()
+    initial = {"kind": "source", "source": selected_source} if selected_source else {}
+    form = ImportForm(request.POST or None, request.FILES or None, initial=initial)
     if request.method == "POST":
         require_editor(request.user)
         require_source_files(request.user)
@@ -523,6 +528,7 @@ def imports(request):
         {
             "active": "imports",
             "form": form,
+            "selected_source": selected_source,
             "batches": Paginator(
                 ImportBatch.objects.select_related("source", "created_by")
                 .defer("preview")

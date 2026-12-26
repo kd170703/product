@@ -127,7 +127,18 @@
                    href="{% url 'monitoring:source_update' source.pk %}">Настроить</a>
               {% endif %}
               {% if can_import %}
-                <a class="text-button" href="{% url 'monitoring:imports' %}">Импорт файла</a>
+                {% if source.adapter == 'folder' %}
+                  <a class="text-button" href="{% url 'monitoring:imports' %}">Импорт файла</a>
+                {% else %}
+                  <a class="text-button"
+                     href="{% url 'monitoring:imports' %}?source={{ source.pk }}">
+                    {% if source.adapter == 'rosstat_income' %}
+                      Проверить XLSX
+                    {% else %}
+                      Импорт файла
+                    {% endif %}
+                  </a>
+                {% endif %}
               {% endif %}
             </div>
           </section>

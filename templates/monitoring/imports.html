@@ -23,6 +23,13 @@
           <div class="import-card-heading">
             <h2 id="new-import-title">Новый импорт</h2>
           </div>
+          {% if selected_source.adapter == 'rosstat_income' %}
+            <p class="notice notice-info">
+              Выберите файл Росстата со среднедушевыми доходами в рублях в месяц.
+              Проверьте строку «г. Москва» и подписи годов или кварталов.
+              Загрузка файла не включает автоматическое обновление.
+            </p>
+          {% endif %}
           <form method="post"
                 enctype="multipart/form-data"
                 class="import-upload-form">
