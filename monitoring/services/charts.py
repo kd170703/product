@@ -2,7 +2,7 @@
 
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
-from .periods import classify_period, period_sort_key
+from .periods import classify_period
 from .presentation import clean_public_text
 
 
@@ -10,20 +10,34 @@ def _number(row):
     if row.get("data_state") != "value" or row.get("value") is None:
         return None
     try:
-        d = Decimal(str(row["value"]))
+        value = row["value"]
+        d = value if isinstance(value, Decimal) else Decimal(str(value))
         return float(d) if d.is_finite() else None
     except (InvalidOperation, ValueError):
         return None
 
 
-def _family(row):
+def _period_info(row, cache):
+    # Many indicators share the same source periods. Keep this cache local to the render.
+    key = (
+        row.get("period_kind", row.get("metric_kind", "unknown")),
+        row.get("period_start"),
+        row.get("period_end"),
+        row.get("period_label", row.get("period", "")),
+    )
+    if key not in cache:
+        cache[key] = classify_period(row)
+    return cache[key]
+
+
+def _family(row, cache):
     if row.get("period_kind") == "stock":
         return "stock"
     if row.get("section") == "statistics":
-        kind = classify_period(row)["kind"]
+        kind = _period_info(row, cache)["kind"]
         # Mixed IV-quarter/year headings remain one explicitly labelled family.
         return "quarter" if kind == "mixed" else kind
-    return "published-shares" if row.get("unit") == "%" else classify_period(row)["kind"]
+    return "published-shares" if row.get("unit") == "%" else _period_info(row, cache)["kind"]
 
 
 def _period_identity(row):
@@ -38,6 +52,7 @@ def _period_identity(row):
 
 def chart_groups(rows):
     grouped = OrderedDict()
+    cache = {}
     for row in rows:
         if _number(row) is None:
             continue
@@ -48,7 +63,7 @@ def chart_groups(rows):
             row.get("group", ""),
             row.get("question_version_id"),
             row.get("period_kind", "unknown"),
-            _family(row),
+            _family(row, cache),
         )
         grouped.setdefault(key, []).append(row)
     return grouped.values()
@@ -75,10 +90,15 @@ def render_chart_groups(groups, chart_type="auto"):
     if chart_type not in ["auto", "line", "bar"]:
         chart_type = "auto"
     specs = []
+    cache = {}
     for records in groups:
         records = sorted(
             records,
-            key=lambda r: (period_sort_key(r), str(r.get("answer") or ""), str(r.get("id") or "")),
+            key=lambda r: (
+                _period_info(r, cache)["sort_key"],
+                str(r.get("answer") or ""),
+                str(r.get("id") or ""),
+            ),
         )
         periods = OrderedDict()
         for r in records:
@@ -172,11 +192,11 @@ def render_chart_groups(groups, chart_type="auto"):
         notes = []
         if has_duplicate:
             notes.append("Совпадающие периоды разных записей показаны отдельно, без усреднения.")
-        if any(classify_period(r).get("qualification") for r in records):
+        if any(_period_info(r, cache).get("qualification") for r in records):
             notes.append(
                 "Подписи периодов сохранены как в источнике; значения не пересчитаны в другие периоды."
             )
-        if len({classify_period(r)["kind"] for r in records}) > 1:
+        if len({_period_info(r, cache)["kind"] for r in records}) > 1:
             notes.append(
                 "Показаны опубликованные доли за подписанные периоды; периоды не суммируются."
             )
@@ -204,10 +224,10 @@ def render_chart_groups(groups, chart_type="auto"):
                 "source_url": urls[0] if len(urls) == 1 else "",
                 "source_urls": urls,
                 "labels": labels,
-                "x_values": [period_sort_key(r)[0] for r in periods.values()]
+                "x_values": [_period_info(r, cache)["sort_key"][0] for r in periods.values()]
                 if dynamic
                 and not has_duplicate
-                and all(period_sort_key(r)[0] < 100000000 for r in periods.values())
+                and all(_period_info(r, cache)["sort_key"][0] < 100000000 for r in periods.values())
                 else [],
                 "values": datasets[0]["values"],
                 "datasets": datasets,

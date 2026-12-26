@@ -394,6 +394,15 @@ class ChartSelectionUnitTests(SimpleTestCase):
         row.update(changes)
         return row
 
+    def test_shared_periods_are_classified_once_per_stage_without_combining_indicators(self):
+        from monitoring.services.periods import classify_period
+
+        rows = [self.row(i, section="statistics", indicator_code=f"i{i}") for i in range(50)]
+        with patch("monitoring.services.charts.classify_period", wraps=classify_period) as classify:
+            charts = build_chart_specs(rows)
+        self.assertEqual(len(charts), len(rows))
+        self.assertEqual(classify.call_count, 2)
+
     def test_multiple_answers_become_distinct_series_in_chronological_order(self):
         records = [
             self.row(
