@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
@@ -46,14 +46,29 @@ def decimal_or_none(value):
 
 
 def parse_date(value):
-    if not value:
+    if value is None or value == "":
         return None
+    if isinstance(value, datetime):
+        return value.date()
     if isinstance(value, date):
         return value
     try:
-        return date.fromisoformat(str(value)[:10])
+        text = str(value).strip()
+        if len(text) > 10 and text[10] in (" ", "T"):
+            return datetime.fromisoformat(text).date()
+        return date.fromisoformat(text)
     except ValueError:
         raise ValidationError(f"Некорректная дата: {value}. Нужен YYYY-MM-DD.") from None
+
+
+_TEXT_FIELDS = {
+    name: model._meta.get_field(name)
+    for model, names in (
+        (Observation, ("territory", "period_label", "group", "answer")),
+        (ObservationVersion, ("unit", "base")),
+    )
+    for name in names
+}
 
 
 def validate_record(record, indicator=None):
@@ -73,11 +88,26 @@ def validate_record(record, indicator=None):
         raise ValidationError("Неизвестный статус значения.")
     if (r["data_state"] == "value") != (r["value"] is not None):
         raise ValidationError("Число необходимо только для состояния «Значение».")
+    for name, spec in _TEXT_FIELDS.items():
+        value = r.get(name)
+        if value is None:
+            continue
+        if isinstance(value, (list, dict, bool)):
+            raise ValidationError(f"Поле «{spec.verbose_name}» должно содержать текст.")
+        if len(str(value)) > spec.max_length:
+            raise ValidationError(f"Поле «{spec.verbose_name}» длиннее {spec.max_length} символов.")
+        r[name] = str(value)
+    if not isinstance(r.get("issues", []), list):
+        raise ValidationError("Поле issues должно быть списком замечаний.")
+    for name in ("source", "provenance"):
+        if r.get(name) is not None and not isinstance(r[name], (str, dict)):
+            raise ValidationError(f"Поле {name} должно содержать текст или объект источника.")
     for field in ["unit", "territory", "period_label"]:
         if not str(r.get(field) or "").strip():
             raise ValidationError(f"Не заполнено обязательное поле: {field}.")
     r["period_start"] = parse_date(r.get("period_start"))
     r["period_end"] = parse_date(r.get("period_end"))
+    r["publication_date"] = parse_date(r.get("publication_date"))
     if r["period_start"] and r["period_end"] and r["period_start"] > r["period_end"]:
         raise ValidationError("Начало периода позже конца.")
     r["period_kind"] = r.get("period_kind") or r.get("metric_kind") or "unknown"
@@ -193,7 +223,7 @@ def _prepare(record, indicator, question_versions, answer_option, wave_for):
     r = validate_record(record, indicator)
     _, version_id = question_versions.resolve(r)
     option = None
-    answer = str(r.get("answer") or "")[:1500]
+    answer = r.get("answer") or ""
     if version_id and answer:
         option = answer_option(version_id, answer)
     wave = None

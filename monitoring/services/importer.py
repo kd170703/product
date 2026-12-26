@@ -1,7 +1,6 @@
 """Предпросмотр импорта отдельно от подтверждённой транзакционной записи."""
 
 import logging
-import csv
 import hashlib
 import io
 import json
@@ -9,7 +8,7 @@ import zipfile
 from pathlib import Path
 from django.core.files.base import ContentFile
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import InterfaceError, OperationalError, transaction
 from django.utils import timezone
 from openpyxl import load_workbook
 from monitoring.models import (
@@ -25,33 +24,40 @@ from monitoring.models import (
     QuestionVersion,
     DataIssue,
 )
+from .adapters import AdapterError, csv_rows, parse_file, read_json, table_rows
 from .observations import QuestionVersions, require_editor, write_observations, validate_record
 from .registry_parser import parse_registry
 
 logger = logging.getLogger(__name__)
 
 MAX_FILE = 25 * 1024 * 1024
+MAX_RECORDS = 100000
 
 
 def generic_preview(path):
     path = Path(path)
     if path.suffix.lower() == ".json":
-        value = json.loads(path.read_text(encoding="utf-8-sig"))
+        value = read_json(path)
         if isinstance(value, list):
             value = {"observations": value}
         if not isinstance(value, dict):
             raise ValidationError("JSON должен содержать observations.")
         return value
     if path.suffix.lower() == ".csv":
-        with path.open(encoding="utf-8-sig", newline="") as f:
-            rows = list(csv.DictReader(f))
+        rows = [row for _, row in csv_rows(path, limit=MAX_RECORDS)]
     else:
-        wb = load_workbook(path, data_only=True, read_only=True)
-        ws = wb.active
-        records = ws.iter_rows(values_only=True)
-        header = [str(x or "").strip() for x in next(records)]
-        rows = [dict(zip(header, row)) for row in records if any(x is not None for x in row)]
-        wb.close()
+        # A rejected header can leave the read-only row iterator partly consumed.
+        with path.open("rb") as stream:
+            wb = load_workbook(stream, data_only=True, read_only=True, keep_links=False)
+            try:
+                if not wb.active or not hasattr(wb.active, "iter_rows"):
+                    raise ValidationError("Выберите лист с таблицей и сохраните файл заново.")
+                records = wb.active.iter_rows(values_only=True)
+                rows = [row for _, row in table_rows(records, limit=MAX_RECORDS)]
+            finally:
+                wb.close()
+    if rows and "value" not in rows[0] and "data_state" not in rows[0]:
+        raise ValidationError("Нет столбца value. Проверьте заголовки таблицы.")
     return {
         "schema_version": 1,
         "observations": rows,
@@ -60,12 +66,17 @@ def generic_preview(path):
     }
 
 
+def _row_code(row):
+    code = row.get("indicator_code")
+    if code is None or code == "":
+        code = row.get("indicator_key")
+    if code is None or isinstance(code, (list, dict, bool)):
+        return ""
+    return str(code).strip()
+
+
 def indicator_map(payload, *, active=False):
-    codes = {
-        str(r.get("indicator_code") or r.get("indicator_key") or "")
-        for r in payload["observations"]
-        if isinstance(r, dict)
-    }
+    codes = {_row_code(r) for r in payload["observations"] if isinstance(r, dict)}
     qs = Indicator.objects.select_related("question")
     if active:
         qs = qs.filter(is_active=True)
@@ -75,8 +86,19 @@ def indicator_map(payload, *, active=False):
 def validate_preview(payload):
     if not isinstance(payload, dict) or not isinstance(payload.get("observations"), list):
         raise ValidationError("Нет списка observations.")
-    if len(payload["observations"]) > 100000:
+    if len(payload["observations"]) > MAX_RECORDS:
         raise ValidationError("Слишком много записей. Разделите файл.")
+    payload.pop("paged", None)
+    if not isinstance(payload.get("summary", {}), dict):
+        raise ValidationError("Поле summary должно быть объектом.")
+    for field in ("indicators", "topics", "topic_aliases", "studies", "questions"):
+        entries = payload.get(field, [])
+        if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
+            raise ValidationError(f"Поле {field} должно быть списком объектов.")
+        if any(
+            isinstance(item.get(key), (dict, list)) for item in entries for key in ("key", "code")
+        ):
+            raise ValidationError(f"Проверьте код или ключ в поле {field}.")
     issues = payload.setdefault("issues", [])
     if not isinstance(issues, list):
         raise ValidationError("issues должен быть списком.")
@@ -85,6 +107,10 @@ def validate_preview(payload):
     if not payload["observations"]:
         payload["errors"].append({"row": 0, "message": "В файле нет наблюдений для импорта."})
     for issue in issues:
+        if isinstance(issue, dict) and any(
+            isinstance(issue.get(k), (dict, list)) for k in ("key", "code")
+        ):
+            raise ValidationError("Проверьте код замечания в issues.")
         if isinstance(issue, dict) and issue.get("severity") == "error":
             payload["errors"].append(
                 {
@@ -103,7 +129,18 @@ def validate_preview(payload):
         payload["errors"].append({"row": 0, "message": "Проверьте структуру описаний вопросов."})
     for n, raw in enumerate(payload["observations"], 1):
         try:
-            code = raw.get("indicator_code") or raw.get("indicator_key")
+            if not isinstance(raw, dict):
+                raise ValidationError("Запись должна быть объектом с полями показателя.")
+            raw = dict(raw)
+            payload["observations"][n - 1] = raw
+            code = _row_code(raw)
+            if not code:
+                raise ValidationError("Не указан код показателя.")
+            raw["indicator_code"] = code
+            if isinstance(raw.get("issues"), str):
+                raw["issues"] = [raw["issues"]] if raw["issues"] else []
+            if raw.get("issues") is None:
+                raw.pop("issues", None)
             indicator = known.get(code)
             if indicator is None and code in proposed:
                 spec = proposed[code]
@@ -115,6 +152,10 @@ def validate_preview(payload):
                 )
             if code and indicator is None:
                 raise ValidationError(f"Неизвестный показатель: {code}")
+            if "value" not in raw and raw.get("data_state") not in ("missing", "na"):
+                raise ValidationError(
+                    "Нет поля value. Явно укажите число или статус отсутствия данных."
+                )
             checked = validate_record({**raw, "unit": raw.get("unit") or "Не уточнено"}, indicator)
             number, _ = versions.resolve(checked)
             if number is not None:
@@ -129,8 +170,8 @@ def validate_preview(payload):
                 if not checked["period_start"] and not checked["period_end"]
                 else "",
                 checked["period_kind"],
-                str(raw.get("group") or ""),
-                str(raw.get("answer") or ""),
+                checked.get("group") or "",
+                checked.get("answer") or "",
                 number,
                 str(raw.get("study_key") or raw.get("wave_id") or ""),
             )
@@ -139,8 +180,10 @@ def validate_preview(payload):
                     "Повторяющиеся измерения внутри файла. Сверьте дубли до подтверждения импорта."
                 )
             seen_dimensions.add(dimensions)
-        except (ValidationError, TypeError, ValueError) as exc:
-            payload["errors"].append({"row": n, "message": str(exc)})
+        except ValidationError as exc:
+            payload["errors"].append({"row": n, "message": " ".join(exc.messages)})
+        except (TypeError, ValueError):
+            payload["errors"].append({"row": n, "message": "Проверьте типы полей записи."})
     payload.setdefault("summary", {})["observations"] = len(payload["observations"])
     payload["summary"]["errors"] = len(payload["errors"])
     return json.loads(json.dumps(payload, ensure_ascii=False, default=str))
@@ -148,7 +191,7 @@ def validate_preview(payload):
 
 def create_preview(file, user, kind="registry", source=None, *, enqueue=False):
     require_editor(user)
-    content = file.read()
+    content = file.read(MAX_FILE + 1)
     if len(content) > MAX_FILE:
         raise ValidationError("Размер файла превышает 25 МБ.")
     name = Path(getattr(file, "name", "import.xlsx")).name
@@ -208,8 +251,6 @@ def parse_batch(batch, name, *, paged=False):
             for item in payload.get("files", []):
                 item["name"] = canonical_name
         elif source is not None:
-            from .adapters import parse_file
-
             payload = {
                 "observations": parse_file(
                     batch.file.path,
@@ -233,12 +274,18 @@ def parse_batch(batch, name, *, paged=False):
             )
         batch.status = "preview"
         batch.save(update_fields=["preview", "status"])
+    except (OperationalError, InterfaceError):
+        raise
     except Exception as exc:
-        logger.exception("Import preview failed (batch=%s)", batch.pk)
+        if isinstance(exc, (ValidationError, AdapterError)):
+            message = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+        else:
+            logger.exception("Import preview failed (batch=%s)", batch.pk)
+            message = "Не удалось прочитать файл. Проверьте формат и целостность документа."
         batch.status = "error"
-        batch.result = {"error": str(exc)}
+        batch.result = {"error": message[:500]}
         batch.save(update_fields=["status", "result"])
-        raise ValidationError(f"Не удалось разобрать файл: {exc}") from exc
+        raise ValidationError(message[:500]) from exc
     return batch
 
 
@@ -473,12 +520,14 @@ def process_next_import():
                 batch.save(update_fields=["status"])
                 confirm_batch(batch, user)
     except Exception as exc:
-        from django.db import OperationalError, InterfaceError
-
         if isinstance(exc, (OperationalError, InterfaceError)):
             raise
-        logger.exception("Import failed (batch=%s)", batch.pk)
+        if isinstance(exc, ValidationError):
+            message = " ".join(exc.messages)[:500]
+        else:
+            logger.exception("Import failed (batch=%s)", batch.pk)
+            message = "Не удалось обработать файл. Проверьте формат и права редактора."
         batch.status = "error"
-        batch.result = {"error": "Не удалось обработать файл. Проверьте формат и права редактора."}
+        batch.result = {"error": message}
         batch.save(update_fields=["status", "result"])
     return batch.pk

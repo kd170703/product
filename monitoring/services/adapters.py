@@ -453,6 +453,65 @@ def _wide_series(path, config, kind):
     return _generic_xlsx(path, config)
 
 
+def table_rows(records, *, limit, header_row=1, strict_width=False):
+    """Map named columns without silently discarding data or overwriting values."""
+    header = next(records, ())
+    names = [str(x).strip() if x is not None else "" for x in header]
+    columns = {name: index for index, name in enumerate(names) if name}
+    if not columns:
+        raise AdapterError("В таблице нет заголовков столбцов.")
+    if len(columns) != sum(bool(name) for name in names):
+        raise AdapterError("Повторяющиеся имена столбцов. У каждого столбца должно быть своё имя.")
+    last = max(columns.values())
+    for number, row in enumerate(records, header_row + 1):
+        if number - header_row > limit:
+            raise AdapterError(f"В таблице больше {limit} строк. Разделите файл.")
+        if not any(value is not None and value != "" for value in row):
+            continue
+        if strict_width and len(row) <= last:
+            raise AdapterError(f"Строка {number} короче заголовка. Проверьте разделители.")
+        if any(
+            (i >= len(names) or not names[i]) and value is not None and value != ""
+            for i, value in enumerate(row)
+        ):
+            raise AdapterError(f"Строка {number} содержит данные в столбце без заголовка.")
+        yield number, {name: row[i] if i < len(row) else None for name, i in columns.items()}
+
+
+def csv_rows(path, *, limit, encoding="utf-8-sig", delimiter=None):
+    try:
+        with path.open(encoding=encoding, newline="") as stream:
+            if delimiter is None:
+                try:
+                    delimiter = csv.Sniffer().sniff(stream.readline(), delimiters=",;\t").delimiter
+                except csv.Error:
+                    delimiter = ","
+                stream.seek(0)
+            reader = csv.reader(stream, delimiter=delimiter, strict=True)
+            yield from table_rows(reader, limit=limit, strict_width=True)
+    except UnicodeDecodeError as exc:
+        raise AdapterError(f"Проверьте кодировку CSV. Ожидается {encoding}.") from exc
+    except csv.Error as exc:
+        raise AdapterError("Не удалось прочитать CSV. Проверьте кавычки и разделители.") from exc
+
+
+def read_json(path):
+    def unique_fields(pairs):
+        data = {}
+        for key, value in pairs:
+            if key in data:
+                raise AdapterError(f"Повторяется поле JSON «{key[:80]}».")
+            data[key] = value
+        return data
+
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
+    except UnicodeDecodeError as exc:
+        raise AdapterError("Сохраните JSON в кодировке UTF-8.") from exc
+    except json.JSONDecodeError as exc:
+        raise AdapterError(f"Ошибка JSON в строке {exc.lineno}, столбце {exc.colno}.") from exc
+
+
 def _generic_xlsx(path, config):
     w = _workbook(path)
     try:
@@ -494,21 +553,11 @@ def _generic_xlsx(path, config):
                 raise AdapterError(f"Не найден лист {sheet}")
             s = w[sheet]
             header_row = int(config.get("header_row", 1))
-            headers = [str(c.value or "").strip() for c in s[header_row]]
-            if len(headers) != len(set(headers)) and any(headers):
-                # Empty trailing headers are harmless; duplicate populated headers aren't.
-                populated = [h for h in headers if h]
-                if len(populated) != len(set(populated)):
-                    raise AdapterError("Повторяющиеся имена столбцов")
-            rows = []
-            for cells in s.iter_rows(min_row=header_row + 1):
-                if any(c.value is not None for c in cells):
-                    rows.append(
-                        (
-                            {h: c.value for h, c in zip(headers, cells) if h},
-                            {"sheet": s.title, "row": cells[0].row},
-                        )
-                    )
+            records = s.iter_rows(min_row=header_row, values_only=True)
+            rows = (
+                (row, {"sheet": s.title, "row": number})
+                for number, row in table_rows(records, header_row=header_row, limit=MAX_ROWS)
+            )
             result = _mapped_rows(rows, config)
         return _validate_records(result, config)
     finally:
@@ -519,13 +568,17 @@ def _mapped_rows(rows, config):
     mapping = config.get("fields", {})
     out = []
     for row, provenance in rows:
-        record = {k: row.get(v) for k, v in mapping.items()} if mapping else dict(row)
+        if mapping and any(name not in row for name in mapping.values()):
+            raise AdapterError("В файле нет столбца из настройки fields. Сверьте заголовки.")
+        record = {k: row[v] for k, v in mapping.items()} if mapping else dict(row)
         if config.get("territory_filter"):
             if _territory(record.get("territory")) != _territory(config["territory_filter"]):
                 continue
         merged = {**config, **{k: v for k, v in record.items() if v is not None}}
         if not merged.get("period_start"):
             raise AdapterError("Не задан период; дата загрузки не заменяет дату наблюдения")
+        if "value" not in record and record.get("data_state") not in ("missing", "na"):
+            raise AdapterError("В записи нет поля value. Проверьте соответствие столбцов.")
         value = record.get("value")
         r = _record(
             merged,
@@ -544,6 +597,10 @@ def _mapped_rows(rows, config):
                 r[key], state = _decimal(record[key])
                 if state != "value":
                     r[key] = None
+        if record.get("data_state") not in (None, "", "missing", "na", "value"):
+            raise AdapterError("Неизвестный статус значения.")
+        if record.get("data_state") == "value" and r["value"] is None:
+            raise AdapterError("Для статуса value необходимо число.")
         if record.get("data_state") in {"missing", "na"}:
             if r["value"] is not None:
                 raise AdapterError("Статус отсутствующих данных несовместим с числом")
@@ -600,7 +657,7 @@ def parse_file(path, adapter, config):
     elif adapter == "xlsx":
         records = _generic_xlsx(path, config)
     elif adapter == "json":
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = read_json(path)
         if isinstance(data, dict):
             data = data.get(config.get("records_key", "records"))
         if (
@@ -611,13 +668,15 @@ def parse_file(path, adapter, config):
             raise AdapterError("JSON должен содержать массив записей (не более 50000)")
         records = _mapped_rows([(r, {"row": i + 1}) for i, r in enumerate(data)], config)
     elif adapter == "csv":
-        with path.open(encoding=config.get("encoding", "utf-8-sig"), newline="") as stream:
-            reader = csv.DictReader(stream, delimiter=config.get("delimiter", ";"))
-            rows = []
-            for i, row in enumerate(reader, 2):
-                if i > MAX_ROWS:
-                    raise AdapterError("Слишком много строк CSV")
-                rows.append((row, {"row": i}))
+        rows = (
+            (row, {"row": i})
+            for i, row in csv_rows(
+                path,
+                limit=MAX_ROWS,
+                encoding=config.get("encoding", "utf-8-sig"),
+                delimiter=config.get("delimiter"),
+            )
+        )
         records = _mapped_rows(rows, config)
     else:
         raise AdapterError(f"Неизвестный адаптер: {adapter}")

@@ -148,7 +148,8 @@
           <ul class="issue-list">
             {% for error in errors|slice:':100' %}
               <li>
-                <strong>Запись {{ error.row }}.</strong> {{ error.message }}
+                {% if error.row %}<strong>Запись {{ error.row }}.</strong>{% endif %}
+                {{ error.message }}
               </li>
             {% endfor %}
           </ul>
@@ -241,7 +242,7 @@
                     <div class="number-cell import-cell-value">
                       {% if row.data_state == 'na' %}
                         Неприменимо
-                      {% elif row.value == None %}
+                      {% elif row.value == None or row.value == '' %}
                         Нет данных
                       {% else %}
                         <strong>{{ row.value }}</strong>

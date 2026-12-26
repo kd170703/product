@@ -548,7 +548,6 @@ def import_detail(request, pk):
     indicators = {
         i.get("key") or i.get("code"): i.get("name") for i in preview.get("indicators", [])
     }
-    names = dict(Indicator.objects.filter(is_active=True).values_list("code", "name"))
     rows = []
     count = (
         preview.get("summary", {}).get("observations", 0)
@@ -565,9 +564,17 @@ def import_detail(request, pk):
         preview_page.object_list = (
             observations[preview_page.start_index() - 1 : preview_page.end_index()] if count else []
         )
+    codes = {
+        str(row.get("indicator_code") or row.get("indicator_key") or "")
+        for row in preview_page
+        if isinstance(row, dict)
+    }
+    names = dict(
+        Indicator.objects.filter(is_active=True, code__in=codes).values_list("code", "name")
+    )
     for i, raw in enumerate(preview_page, preview_page.start_index()):
-        row = dict(raw)
-        code = row.get("indicator_code") or row.get("indicator_key")
+        row = dict(raw) if isinstance(raw, dict) else {}
+        code = str(row.get("indicator_code") or row.get("indicator_key") or "")
         row["indicator_name"] = indicators.get(code) or names.get(code) or code or "Не сопоставлен"
         row["number"] = i
         source = row.get("source") or row.get("provenance") or {}
@@ -586,7 +593,7 @@ def import_detail(request, pk):
             row["source_display"] = str(source)
         row["issue_display"] = [
             (issue_messages.get(issue) or issue) if isinstance(issue, str) else issue
-            for issue in (row.get("issues") or [])
+            for issue in (row["issues"] if isinstance(row.get("issues"), list) else [])
         ]
         rows.append(row)
     return render(
