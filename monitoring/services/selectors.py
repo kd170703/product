@@ -208,7 +208,7 @@ def serialize_observations(observations):
                 "provenance": provenance,
                 "status": status,
                 "status_label": {
-                    "pending": "Исходные данные",
+                    "pending": "Ждёт проверки",
                     "verified": "Проверено",
                     "conflict": "Расхождение",
                 }[status],

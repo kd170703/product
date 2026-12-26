@@ -473,7 +473,10 @@ def review_observation(obs, reason, user):
     require_editor(user)
     if not reason.strip():
         raise ValidationError("Укажите обоснование проверки и решение по замечаниям.")
+    expected_version = obs.current_version_id
     obs = Observation.objects.select_for_update().get(pk=obs.pk)
+    if obs.current_version_id != expected_version:
+        raise ValidationError("Источник обновился. Сверьте значение и единицу измерения.")
     v = obs.current_version
     if not v:
         raise ValidationError("Нет исходной версии.")

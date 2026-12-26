@@ -243,6 +243,23 @@
   margin: 0 0 var(--space-2);
 }
 
+.source-review form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.source-review .form-field {
+  flex: 1 1 24rem;
+  min-width: 0;
+}
+
+.source-review p {
+  margin: var(--space-2) 0 var(--space-3);
+  color: var(--observation-muted);
+}
+
 .observation-workflow .detail-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
   margin-bottom: 0;

@@ -68,7 +68,7 @@
           <td data-label="История" role="cell">
             <a class="row-arrow"
                href="{% url 'monitoring:observation_detail' row.id %}"
-               aria-label="Открыть историю: {{ row.indicator_name }}">{% icon 'arrow-right' %}<span class="mobile-action-label">История</span></a>
+               aria-label="История · {{ row.indicator_name }} · {{ row.period_label }}{% if row.group %} · {{ row.group }}{% endif %}">{% icon 'arrow-right' %}<span class="mobile-action-label">История</span></a>
           </td>
         </tr>
       {% endfor %}

@@ -153,7 +153,10 @@
              href="{% url 'monitoring:indicator_create' %}">{% icon 'plus' %} Показатель</a>
         {% endif %}
       </div>
-      <div class="table-scroll">
+      <div class="table-scroll"
+           tabindex="0"
+           role="region"
+           aria-label="Таблица показателей">
         <table class="data-table">
           <thead>
             <tr>
@@ -225,7 +228,10 @@
           </div>
         {% endif %}
       </div>
-      <div class="table-scroll">
+      <div class="table-scroll"
+           tabindex="0"
+           role="region"
+           aria-label="Рубрикатор">
         <table class="data-table">
           <thead>
             <tr>
@@ -363,7 +369,10 @@
           <p>Последние 100 заданий, включая повторные попытки</p>
         </div>
       </div>
-      <div class="table-scroll">
+      <div class="table-scroll"
+           tabindex="0"
+           role="region"
+           aria-label="Журнал обновлений">
         <table class="data-table">
           <thead>
             <tr>

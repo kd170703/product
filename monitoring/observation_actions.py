@@ -4,6 +4,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from .forms import CorrectionForm, ResolutionForm
+from .models import Observation
 from .services.calculations import recompute_formulas
 from .services.observations import apply_correction, resolve_correction, review_observation
 
@@ -34,6 +35,7 @@ def review(obs, reason, user):
     recompute_formulas({obs.indicator.code})
 
 
+@transaction.atomic
 def process_action(request, obs, active_correction):
     action = request.POST.get("action") if request.method == "POST" else None
     correcting = action == "correct"
@@ -44,8 +46,22 @@ def process_action(request, obs, active_correction):
     success = None
     try:
         version = request.POST.get("source_version")
-        if form is not None and version and version != str(obs.current_version_id):
-            raise ValidationError("Источник обновился. Сверьте значение и единицу измерения.")
+        if action in ("correct", "resolve", "review"):
+            # Use the same lock order as imports. A source may be unchanged while
+            # another editor has already replaced or withdrawn the correction.
+            locked = Observation.objects.select_for_update().get(pk=obs.pk)
+            if locked.current_version_id != obs.current_version_id or (
+                (version is not None or action == "review")
+                and version != str(obs.current_version_id)
+            ):
+                raise ValidationError("Источник обновился. Сверьте значение и единицу измерения.")
+            if "correction_id" in request.POST or action == "review":
+                current = locked.corrections.filter(active=True).first()
+                if request.POST.get("correction_id", "") != (str(current.pk) if current else ""):
+                    raise ValidationError(
+                        "Поправка уже изменена. Обновите страницу и сверьте данные."
+                    )
+                active_correction = current
         if correcting:
             if form.is_valid():
                 correct(obs, form, request.user)
@@ -55,6 +71,10 @@ def process_action(request, obs, active_correction):
                 resolve(obs, form, request.user, active_correction)
                 success = "Выбор применяемого значения зафиксирован в истории."
         elif action == "review":
+            if not obs.current_version or obs.current_version.status == "verified":
+                raise ValidationError("Нет новой версии для проверки.")
+            if active_correction and active_correction.conflict:
+                raise ValidationError("Сначала разрешите расхождение с ручной поправкой.")
             review(obs, request.POST.get("reason", "").strip(), request.user)
             success = "Проверка сохранена новой версией наблюдения."
         elif request.method == "POST":

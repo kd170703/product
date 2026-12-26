@@ -251,6 +251,36 @@
       </div>
     </details>
     {% if can_edit %}
+      {% if row and row.status != 'verified' and not active_correction.conflict %}
+        <section class="panel source-review" aria-labelledby="review-title">
+          <div class="detail-body">
+            <h2 id="review-title">Проверка источника</h2>
+            <p>
+              Сверьте версию № {{ observation.current_version.number }} с первоисточником.
+              {% if active_correction %}
+                Значение источника
+                <strong>{{ observation.current_version.value|default_if_none:'нет числа' }} {{ row.unit }}</strong>.
+                Ручная поправка сохранится отдельно.
+              {% endif %}
+            </p>
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="review">
+              <input type="hidden"
+                     name="source_version"
+                     value="{{ observation.current_version_id }}">
+              <input type="hidden"
+                     name="correction_id"
+                     value="{{ active_correction.pk|default:'' }}">
+              <div class="form-field">
+                <label for="review-reason">Что вы проверили и как разрешили замечания?</label>
+                <textarea id="review-reason" name="reason" rows="2" required></textarea>
+              </div>
+              <button class="button button-primary" type="submit">Подтвердить проверку</button>
+            </form>
+          </div>
+        </section>
+      {% endif %}
       <div class="detail-grid">
         <section class="panel">
           <div class="panel-heading">
@@ -263,6 +293,9 @@
             <form method="post">
               {% csrf_token %}
               <input type="hidden" name="action" value="correct">
+              <input type="hidden"
+                     name="correction_id"
+                     value="{{ active_correction.pk|default:'' }}">
               <input type="hidden"
                      name="source_version"
                      value="{{ observation.current_version_id }}">
@@ -296,6 +329,7 @@
               <form method="post">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="resolve">
+                <input type="hidden" name="correction_id" value="{{ active_correction.pk }}">
                 <input type="hidden"
                        name="source_version"
                        value="{{ observation.current_version_id }}">
