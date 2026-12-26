@@ -9,6 +9,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Q
 from .services.workers import next_due
 from .services.calculations import recompute_formulas
 from .observation_actions import process_action
@@ -322,35 +323,47 @@ def sources(request):
     tab = request.GET.get("tab", "sources")
     if tab not in ["sources", "indicators", "topics", "issues", "logs"]:
         tab = "sources"
-    issue_qs = DataIssue.objects.select_related("indicator", "batch", "resolved_by").order_by(
-        "resolved", "-pk"
-    )
-    severity = request.GET.get("severity", "")
-    if severity in ["info", "warning", "error"]:
-        issue_qs = issue_qs.filter(severity=severity)
-    issue_page = Paginator(issue_qs, 50).get_page(request.GET.get("page"))
-    for issue in issue_page.object_list:
-        issue.description = clean_public_text(issue.description)
-        issue.references = clean_public_data(issue.references)
-    query = request.GET.copy()
-    query.pop("page", None)
+    page = request.GET.get("page")
     context = {
         "active": "sources",
         "tab": tab,
-        "sources": Source.objects.all(),
-        "indicators": Indicator.objects.filter(is_active=True)
-        .select_related("source")
-        .prefetch_related("topics")[:1000],
-        "topics": Topic.objects.prefetch_related("aliases"),
-        "aliases": TopicAlias.objects.select_related("topic"),
-        "issues": issue_page,
-        "issue_page": issue_page,
-        "issue_query": query.urlencode(),
-        "severity": severity,
-        "runs": LoadRun.objects.select_related("source", "requested_by")[:100],
         "source_count": Source.objects.count(),
         "issue_count": DataIssue.objects.filter(resolved=False).count(),
     }
+    if tab == "sources":
+        context["sources"] = Source.objects.all()
+    elif tab == "indicators":
+        search = request.GET.get("q", "").strip()
+        indicators = (
+            Indicator.objects.filter(is_active=True)
+            .select_related("source")
+            .prefetch_related("topics")
+            .order_by("section", "code", "pk")
+        )
+        if search:
+            indicators = indicators.filter(Q(code__icontains=search) | Q(name__icontains=search))
+        context["indicator_search"] = search
+        context["indicators"] = Paginator(indicators, 50).get_page(page)
+    elif tab == "topics":
+        context["topics"] = Topic.objects.prefetch_related("aliases")
+        context["aliases"] = TopicAlias.objects.select_related("topic")
+    elif tab == "issues":
+        issues = DataIssue.objects.select_related("indicator", "resolved_by").order_by(
+            "resolved", "-pk"
+        )
+        severity = request.GET.get("severity", "")
+        if severity in ("info", "warning", "error"):
+            issues = issues.filter(severity=severity)
+        issue_page = Paginator(issues, 50).get_page(page)
+        for issue in issue_page.object_list:
+            issue.description = clean_public_text(issue.description)
+            issue.references = clean_public_data(issue.references)
+        context.update(issues=issue_page, severity=severity)
+    else:
+        runs = LoadRun.objects.select_related("source", "requested_by").order_by(
+            "-created_at", "-pk"
+        )
+        context["runs"] = Paginator(runs, 50).get_page(page)
     return render(request, "monitoring/sources.html", context)
 
 
@@ -510,9 +523,12 @@ def imports(request):
         {
             "active": "imports",
             "form": form,
-            "batches": ImportBatch.objects.select_related("source", "created_by").defer("preview")[
-                :60
-            ],
+            "batches": Paginator(
+                ImportBatch.objects.select_related("source", "created_by")
+                .defer("preview")
+                .order_by("-created_at", "-pk"),
+                50,
+            ).get_page(request.GET.get("page")),
         },
     )
 
@@ -690,7 +706,12 @@ def reports(request):
             "compare": compare,
             "comparison_query": urlencode({**filters, "compare": "1"}),
             "changes": changes,
-            "reports": ReportSnapshot.objects.select_related("created_by").defer("snapshot")[:60],
+            "reports": Paginator(
+                ReportSnapshot.objects.select_related("created_by")
+                .defer("snapshot")
+                .order_by("-created_at", "-pk"),
+                20,
+            ).get_page(request.GET.get("page")),
         },
     )
 

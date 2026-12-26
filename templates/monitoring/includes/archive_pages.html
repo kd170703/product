@@ -1,0 +1,23 @@
+{% if page.has_other_pages %}
+  <div class="table-pagination">
+    <span>{{ page.start_index }}–{{ page.end_index }} из {{ page.paginator.count }}</span>
+    <nav aria-label="{{ label }}">
+      {% if page.has_previous %}
+        {% if page.previous_page_number > 1 %}
+          <a class="text-button" href="{% querystring page=1 %}#{{ anchor }}">В начало</a>
+        {% endif %}
+        <a class="button button-secondary button-small"
+           href="{% querystring page=page.previous_page_number %}#{{ anchor }}">{% icon 'arrow-left' %} Назад</a>
+      {% endif %}
+      <span aria-current="page">Страница {{ page.number }} из {{ page.paginator.num_pages }}</span>
+      {% if page.has_next %}
+        <a class="button button-secondary button-small"
+           href="{% querystring page=page.next_page_number %}#{{ anchor }}">Далее {% icon 'arrow-right' %}</a>
+        {% if page.next_page_number < page.paginator.num_pages %}
+          <a class="text-button"
+             href="{% querystring page=page.paginator.num_pages %}#{{ anchor }}">В конец</a>
+        {% endif %}
+      {% endif %}
+    </nav>
+  </div>
+{% endif %}

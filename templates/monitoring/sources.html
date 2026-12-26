@@ -150,7 +150,7 @@
       Расписание выполняет отдельный фоновый процесс. Открытый браузер для проверки источников не требуется. Период наблюдения берётся из публикации, а не из даты проверки.
     </div>
   {% elif tab == 'indicators' %}
-    <section class="panel">
+    <section class="panel" id="indicator-list">
       <div class="panel-heading">
         <div>
           <h2>Паспорта показателей</h2>
@@ -161,6 +161,15 @@
              href="{% url 'monitoring:indicator_create' %}">{% icon 'plus' %} Показатель</a>
         {% endif %}
       </div>
+      <form class="inline-form content-pad" method="get" role="search">
+        <input type="hidden" name="tab" value="indicators">
+        <label>
+          Название или код
+          <input type="search" name="q" value="{{ indicator_search }}">
+        </label>
+        <button class="button button-secondary button-small">Найти</button>
+        {% if indicator_search %}<a class="text-button" href="?tab=indicators">Сбросить</a>{% endif %}
+      </form>
       <div class="table-scroll"
            tabindex="0"
            role="region"
@@ -211,8 +220,13 @@
               <tr>
                 <td colspan="5">
                   <div class="empty-state">
-                    <h3>Реестр показателей пуст</h3>
-                    <p>Импортируйте исходный Excel или добавьте паспорт показателя.</p>
+                    {% if indicator_search %}
+                      <h3>Совпадений нет</h3>
+                      <p>Проверьте название или код показателя.</p>
+                    {% else %}
+                      <h3>Реестр показателей пуст</h3>
+                      <p>Импортируйте исходный Excel или добавьте паспорт показателя.</p>
+                    {% endif %}
                   </div>
                 </td>
               </tr>
@@ -220,6 +234,7 @@
           </tbody>
         </table>
       </div>
+      {% include 'monitoring/includes/archive_pages.html' with page=indicators anchor='indicator-list' label='Страницы паспортов показателей' %}
     </section>
   {% elif tab == 'topics' %}
     <section class="panel">
@@ -278,7 +293,7 @@
       </div>
     </section>
   {% elif tab == 'issues' %}
-    <section class="panel">
+    <section class="panel" id="issue-list">
       <div class="panel-heading">
         <div>
           <h2>Расхождения и примечания</h2>
@@ -356,25 +371,15 @@
             </li>
           {% endfor %}
         </ul>
-        <nav class="pagination" aria-label="Страницы замечаний">
-          {% if issue_page.has_previous %}
-            <a class="button button-secondary button-small"
-               href="?{{ issue_query }}&amp;page={{ issue_page.previous_page_number }}">{% icon 'arrow-left' %} Назад</a>
-          {% endif %}
-          <span>Страница {{ issue_page.number }} из {{ issue_page.paginator.num_pages }} · {{ issue_page.paginator.count }} замечаний</span>
-          {% if issue_page.has_next %}
-            <a class="button button-secondary button-small"
-               href="?{{ issue_query }}&amp;page={{ issue_page.next_page_number }}">Далее {% icon 'arrow-right' %}</a>
-          {% endif %}
-        </nav>
+        {% include 'monitoring/includes/archive_pages.html' with page=issues anchor='issue-list' label='Страницы замечаний' %}
       </div>
     </section>
   {% elif tab == 'logs' %}
-    <section class="panel">
+    <section class="panel" id="load-log">
       <div class="panel-heading">
         <div>
           <h2>Журнал обновлений</h2>
-          <p>Последние 100 заданий, включая повторные попытки</p>
+          <p>Задания и повторные попытки, начиная с последних</p>
         </div>
       </div>
       <div class="table-scroll"
@@ -439,6 +444,7 @@
           </tbody>
         </table>
       </div>
+      {% include 'monitoring/includes/archive_pages.html' with page=runs anchor='load-log' label='Страницы журнала обновлений' %}
     </section>
   {% endif %}
   {% if user.is_staff %}

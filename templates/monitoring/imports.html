@@ -167,6 +167,7 @@
             </tbody>
           </table>
         </div>
+        {% include 'monitoring/includes/archive_pages.html' with page=batches anchor='import-history-title' label='Страницы истории импортов' %}
       {% else %}
         <div class="empty-state import-empty">
           <h3>Загрузок ещё не было</h3>
