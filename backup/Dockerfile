@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.7
-FROM restic/restic:0.18.0 AS restic
+FROM restic/restic:0.20.0 AS restic
 
 # Keep pg_dump on the same major version as the production database.
 # The official PostgreSQL Alpine image already includes flock and tzdata.
-FROM postgres:17.6-alpine
+FROM postgres:17.12-alpine
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 COPY docs/licenses/restic-BSD-2-Clause.txt /usr/local/share/licenses/restic/LICENSE
 COPY scripts/backup-*.sh /usr/local/bin/

@@ -51,7 +51,7 @@ x-application: &application
 services:
   db:
     mem_limit: ${DB_MEMORY_LIMIT:-2g}
-    image: postgres:17.6-alpine
+    image: postgres:17.12-alpine
     logging: *service-logging
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-product}
@@ -114,7 +114,7 @@ services:
         condition: service_healthy
 
   caddy:
-    image: caddy:2.10.2-alpine
+    image: caddy:2.11.9-alpine
     logging: *service-logging
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?Задайте APP_DOMAIN в .env.prod}

@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17.6-alpine
+        image: postgres:17.12-alpine
         env:
           POSTGRES_DB: product
           POSTGRES_USER: product

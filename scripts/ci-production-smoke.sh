@@ -56,7 +56,7 @@ compose config --quiet
 if [ "$mode" = config ]; then
     docker run --rm --env APP_DOMAIN=ci.example.org \
         --mount "type=bind,source=$smoke_dir/Caddyfile,target=/etc/caddy/Caddyfile,readonly" \
-        caddy:2.10.2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+        caddy:2.11.9-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
     echo 'Production Compose configuration and Caddy validation passed.'
     # On a PR the publish job is deliberately disabled. Exercise the exact same
     # stack locally on the disposable runner, with no registry write or login.

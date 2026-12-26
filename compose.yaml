@@ -22,7 +22,7 @@ x-application: &application
 
 services:
   db:
-    image: postgres:17.6-alpine
+    image: postgres:17.12-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-product}
       POSTGRES_USER: ${POSTGRES_USER:-product}
