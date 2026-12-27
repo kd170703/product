@@ -41,6 +41,25 @@ class ReportSelectionTests(TestCase):
         html = BeautifulSoup(response.content, "html.parser")
         return {i["name"]: i["value"] for i in html.select(".report-selection form input[name]")}
 
+    def test_warning_and_verified_shortcut_keep_report_scope(self):
+        upsert_observation(dict(self.row, group="Группа 2", status="pending", value=8))
+        params = dict(period_mode="quarter", period_year=2026, period_quarter=1, territory="Москва")
+        response = self.client.get(self.url, params)
+        self.assertEqual(
+            response.context["report_counts"], dict(total=2, verified=1, pending=1, conflicts=0)
+        )
+        self.assertContains(response, "Эти строки войдут в оба документа")
+        self.assertContains(response, "Только проверенные · 1")
+        url = self.url + "?" + response.context["verified_query"]
+        verified = self.client.get(url)
+        self.assertEqual(verified.context["rows_count"], 1)
+        self.assertEqual(verified.context["filters"]["territory"], "Москва")
+        self.assertEqual(str(verified.context["filters"]["period_quarter"]), "1")
+        self.assertNotContains(verified, "Эти строки войдут")
+        unfiltered = self.client.get(self.url + "?" + verified.context["all_statuses_query"])
+        self.assertEqual(unfiltered.context["rows_count"], 2)
+        self.assertEqual(unfiltered.context["filters"], response.context["filters"])
+
     @patch("monitoring.services.exports.generate_report")
     def test_stale_report_is_not_published_even_if_count_is_unchanged(self, generate):
         fields = self.form(period_mode="quarter", period_year=2026, period_quarter=1)

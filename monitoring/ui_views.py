@@ -9,7 +9,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from .services.workers import next_due
 from .services.calculations import recompute_formulas
 from .observation_actions import process_action
@@ -51,6 +51,7 @@ from .services.selectors import (
     dashboard_payload,
     latest_overview,
     observation_queryset,
+    with_quality,
     with_unit_conflict,
     QUALITY,
 )
@@ -733,7 +734,13 @@ def reports(request):
         from .services.report_changes import changes_since
 
         changes = changes_since(previous, selection, request.GET.get("change_page"))
-    rows_count = selection.count()
+    report_counts = with_quality(selection).aggregate(
+        total=Count("pk"),
+        verified=Count("pk", filter=Q(quality="verified")),
+        pending=Count("pk", filter=Q(quality="pending")),
+        conflicts=Count("pk", filter=Q(quality="conflict")),
+    )
+    rows_count = report_counts["total"]
     can_publish = request.user.has_perm("monitoring.add_observation")
     scope = [
         dict(SECTIONS).get(filters.get("section")),
@@ -753,6 +760,9 @@ def reports(request):
             "active": "reports",
             **_filter_context(filters),
             "rows_count": rows_count,
+            "report_counts": report_counts,
+            "verified_query": urlencode({**filters, "quality": "verified"}),
+            "all_statuses_query": urlencode({k: v for k, v in filters.items() if k != "quality"}),
             "selection_stamp": preview_stamp(filters, selection)
             if can_publish and rows_count
             else "",

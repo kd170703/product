@@ -22,7 +22,7 @@
 
 .report-heading h1 {
   margin-bottom: var(--space-2);
-  font-size: clamp(28px, 3vw, 42px);
+  font-size: clamp(27px, 2.5vw, 36px);
   font-weight: 720;
   line-height: 1.15;
   letter-spacing: -0.035em;
@@ -69,6 +69,36 @@
 .report-empty p {
   margin-top: var(--space-1);
   font-size: var(--fs-sm);
+}
+
+.report-review-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  margin: var(--space-4) 0 0;
+  font-size: var(--fs-sm);
+}
+
+.report-review-warning > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+#report-filter-warning:not([hidden]) ~ :is(.report-review-warning, .report-status-reset) {
+  display: none;
+}
+
+.report-review-warning a,
+.report-status-reset {
+  display: inline-block;
+  padding-block: var(--space-1);
+  font-size: var(--fs-sm);
+  font-weight: 580;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .report-icon {
@@ -153,6 +183,11 @@
 }
 
 .report-selection-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
   margin: 0;
 }
 
@@ -175,8 +210,8 @@
 }
 
 .report-selection-count dd {
-  margin: var(--space-1) 0 0;
-  font-size: var(--fs-value);
+  margin: 0;
+  font-size: 26px;
   font-weight: 720;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
