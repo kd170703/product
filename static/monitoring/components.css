@@ -560,6 +560,11 @@
   color: var(--teal);
 }
 
+.notice :where(a:not(.button, .text-button)) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .notice ul {
   padding-left: var(--space-5);
   margin: var(--space-2) 0 0;
@@ -629,10 +634,14 @@
   resize: vertical;
 }
 
+.form-panel textarea[rows='3'] {
+  min-height: 88px;
+}
+
 .form-field input[type='checkbox'] {
   width: 24px;
   min-height: 24px;
-  align-self: flex-start;
+  align-self: center;
   padding: 0;
 }
 
@@ -642,13 +651,20 @@
 }
 
 .checkbox-field {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
   min-height: var(--control-height);
-  flex-direction: row;
+  align-content: center;
   align-items: center;
 }
 
-.checkbox-field label {
-  order: 1;
+.checkbox-field > :is(label, small, .field-error) {
+  grid-column: 2;
+}
+
+.checkbox-field > input {
+  grid-area: 1 / 1;
+  margin: 0;
 }
 
 .field-help,
