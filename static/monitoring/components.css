@@ -525,15 +525,6 @@
   background: var(--blue-soft);
 }
 
-.reading-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
-  color: var(--muted-2);
-  font-size: var(--fs-xs);
-}
-
 .table-note {
   padding: var(--space-3) var(--space-5);
   border-top: 1px solid var(--line);
@@ -567,6 +558,11 @@
 .notice-success {
   background: var(--teal-soft);
   color: var(--teal);
+}
+
+.notice :where(a:not(.button, .text-button)) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .notice ul {
@@ -638,10 +634,14 @@
   resize: vertical;
 }
 
+.form-panel textarea[rows='3'] {
+  min-height: 88px;
+}
+
 .form-field input[type='checkbox'] {
   width: 24px;
   min-height: 24px;
-  align-self: flex-start;
+  align-self: center;
   padding: 0;
 }
 
@@ -651,13 +651,20 @@
 }
 
 .checkbox-field {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
   min-height: var(--control-height);
-  flex-direction: row;
+  align-content: center;
   align-items: center;
 }
 
-.checkbox-field label {
-  order: 1;
+.checkbox-field > :is(label, small, .field-error) {
+  grid-column: 2;
+}
+
+.checkbox-field > input {
+  grid-area: 1 / 1;
+  margin: 0;
 }
 
 .field-help,
@@ -1275,7 +1282,7 @@
   }
 
   .login-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .login-intro {
@@ -1351,7 +1358,7 @@
 
   .observations-table thead {
     position: relative;
-    padding: var(--space-2) var(--space-3);
+    padding: 0 var(--space-2);
     background: var(--surface-soft);
   }
 
@@ -1386,30 +1393,26 @@
   }
 
   .observations-table tbody {
-    padding: var(--space-3);
+    padding: 0;
   }
 
   .observations-table tbody tr {
     display: grid;
-    grid-template-columns: 1fr;
-    padding: var(--space-3);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    margin-bottom: var(--space-3);
+    grid-template-columns: var(--control-height) minmax(0, 1fr);
+    column-gap: var(--space-1);
+    padding: var(--space-3) var(--space-3) var(--space-1) var(--space-2);
+    border-top: 1px solid var(--line);
     background: var(--surface);
-  }
-
-  .observations-table tbody tr:last-child {
-    margin-bottom: 0;
   }
 
   .observations-table tbody td {
     display: grid;
     min-width: 0;
     max-width: none;
-    grid-template-columns: minmax(88px, 0.35fr) minmax(0, 1fr);
-    gap: var(--space-3);
-    padding: var(--space-2) 0;
+    grid-column: 1 / -1;
+    grid-template-columns: 82px minmax(0, 1fr);
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-1) 0 var(--space-1) var(--space-2);
     border: 0;
     white-space: normal;
     overflow-wrap: anywhere;
@@ -1432,6 +1435,8 @@
 
   .observations-table tbody .indicator-cell {
     display: block;
+    grid-column: 2;
+    padding: 0 0 var(--space-1);
   }
 
   .observations-table tbody .indicator-cell::before {
@@ -1450,7 +1455,7 @@
   }
 
   .observations-table tbody .number-cell::before {
-    min-width: 88px;
+    min-width: 82px;
   }
 
   .observations-table tbody .number-cell strong {
@@ -1464,9 +1469,15 @@
 
   .observations-table tbody .selection-cell {
     display: flex;
-    width: 100%;
-    align-items: center;
-    justify-content: space-between;
+    width: auto;
+    grid-column: 1;
+    align-items: start;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .observations-table tbody .selection-cell::before {
+    display: none;
   }
 
   .observations-table tbody td:last-child {

@@ -1,0 +1,443 @@
+/* Upload and review share the same surfaces and status treatments. */
+body:has(.import-workspace) .workspace {
+  background: radial-gradient(ellipse at 86% 0, rgb(192 218 247 / 43%), transparent 48rem), #f3f7fc;
+}
+
+.import-workspace {
+  --import-ink: #152a45;
+  --import-accent: #2058b6;
+  --import-ice: #eff5fc;
+  --import-line: #d2e0f0;
+  --import-shadow: 0 12px 30px rgb(34 65 112 / 7%);
+}
+
+.import-workspace .import-heading {
+  margin-bottom: var(--space-6);
+}
+
+.import-workspace .import-heading-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+}
+
+.import-workspace .import-heading h1 {
+  margin: 0;
+  color: var(--import-ink);
+  font-size: clamp(29px, 3vw, 42px);
+  font-weight: 720;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.import-workspace .import-heading p {
+  max-width: 62ch;
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.import-workspace .back-link {
+  margin-bottom: var(--space-3);
+}
+
+.import-workspace .import-surface {
+  min-width: 0;
+  border-color: var(--import-line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--import-shadow);
+}
+
+.import-workspace .import-start-grid,
+.import-workspace .import-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
+}
+
+.import-workspace .import-card-heading {
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--import-line);
+}
+
+.import-workspace .import-card-heading h2 {
+  margin: 0;
+  color: var(--import-ink);
+}
+
+.import-workspace .import-card-heading p {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.import-workspace .import-upload-form {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.import-workspace .import-file-picker {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--import-line);
+  border-radius: var(--radius-lg);
+  background: var(--import-ice);
+}
+
+.import-workspace .import-file-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--import-line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--import-accent);
+  place-items: center;
+}
+
+.import-workspace .import-file-picker input[type='file'] {
+  padding: var(--space-1);
+  border-color: var(--control-border);
+  background: var(--surface);
+  color: var(--import-ink);
+  font-size: var(--fs-base);
+}
+
+.import-workspace .import-file-picker ::file-selector-button {
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  margin-right: var(--space-2);
+  background: #e4effd;
+  color: var(--import-accent);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+}
+
+.import-workspace .import-file-picker input:hover::file-selector-button {
+  background: #d7e8fc;
+}
+
+.import-workspace .import-file-picker input.sr-only {
+  width: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.import-workspace .import-file-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.import-workspace .import-file-controls .button {
+  display: inline-flex;
+  margin: 0;
+  color: var(--import-accent);
+}
+
+.import-workspace .import-file-picker input:focus-visible + .import-file-controls label {
+  outline: 3px solid var(--focus);
+}
+
+.import-workspace .import-file-name {
+  max-width: 100%;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.import-workspace .import-format-fields {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.import-workspace .import-form-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.import-workspace .import-flow-card,
+.import-workspace .import-decision {
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--import-line);
+  border-radius: var(--radius-lg);
+  background: radial-gradient(ellipse at 98% 0, rgb(207 227 255 / 54%), transparent 83%), #f7fbff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 90%),
+    var(--import-shadow);
+  color: var(--import-ink);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .import-workspace .import-flow-card,
+  .import-workspace .import-decision {
+    background:
+      radial-gradient(ellipse at 98% 0, rgb(207 227 255 / 40%), transparent 83%),
+      rgb(247 251 255 / 78%);
+    backdrop-filter: blur(16px) saturate(115%);
+  }
+}
+
+.import-workspace .import-steps {
+  display: grid;
+  gap: var(--space-4);
+  padding-left: var(--space-6);
+  margin: var(--space-4) 0 0;
+}
+
+.import-workspace .import-steps li {
+  padding-left: var(--space-2);
+}
+
+.import-workspace .import-steps li::marker {
+  color: var(--import-accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.import-workspace .import-steps p {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.import-workspace .import-summary {
+  padding: var(--space-5);
+}
+
+.import-workspace .import-summary h2,
+.import-workspace .import-decision h2 {
+  margin: 0;
+}
+
+.import-workspace .import-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: var(--space-3);
+  margin: var(--space-4) 0 0;
+}
+
+.import-workspace .import-metric {
+  padding: var(--space-3);
+  border: 1px solid var(--import-line);
+  border-radius: var(--radius);
+  background: var(--import-ice);
+}
+
+.import-workspace .import-metric dt {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.import-workspace .import-metric dd {
+  margin: var(--space-1) 0 0;
+  color: var(--import-ink);
+  font-size: clamp(24px, 2.3vw, 34px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.import-workspace .import-error-count,
+.import-workspace .import-error-message {
+  color: var(--red);
+}
+
+.import-workspace .import-review-actions,
+.import-workspace .import-decision-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.import-workspace .import-decision p {
+  margin: var(--space-3) 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.import-workspace .import-review-actions .text-button {
+  padding-inline: var(--space-1);
+  white-space: normal;
+}
+
+.import-workspace .import-findings {
+  margin-bottom: var(--space-4);
+}
+
+.import-workspace .import-findings-error {
+  border-inline-start: 4px solid var(--red);
+}
+
+.import-workspace .import-findings-content {
+  padding: var(--space-2) var(--space-5) var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.import-workspace .import-findings-content summary {
+  display: list-item;
+  width: fit-content;
+  min-height: var(--control-height);
+  padding-block: 10px;
+  color: var(--import-accent);
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.import-workspace .import-findings-content > a {
+  display: inline-flex;
+  min-height: var(--control-height);
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.import-workspace .import-preview-heading,
+.import-workspace .import-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.import-workspace .import-pagination {
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--import-line);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.import-workspace .import-pagination > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.import-workspace .import-table {
+  min-width: 0;
+}
+
+.import-workspace .import-table th {
+  background: #f4f8fd;
+}
+
+.import-workspace .import-table :is(th, td) {
+  padding: var(--space-3) var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.import-workspace .import-cell-title {
+  width: 27%;
+}
+
+.import-workspace .import-cell-action {
+  width: 1%;
+}
+
+.import-workspace .import-cell-value {
+  min-width: 0;
+}
+
+.import-workspace .import-empty {
+  padding-block: var(--space-6);
+}
+
+.import-workspace .import-empty p {
+  margin: 0;
+}
+
+@media (width <= 1050px) {
+  .import-workspace .import-start-grid,
+  .import-workspace .import-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width <= 650px) {
+  .import-workspace .import-upload-form,
+  .import-workspace .import-card-heading,
+  .import-workspace .import-summary,
+  .import-workspace .import-decision,
+  .import-workspace .import-flow-card {
+    padding: var(--space-4);
+  }
+
+  .import-workspace .import-file-picker {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-3);
+  }
+
+  .import-workspace .import-file-icon {
+    display: none;
+  }
+
+  .import-workspace .import-table,
+  .import-workspace .import-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .import-workspace .import-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .import-workspace .import-table tr {
+    display: block;
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--import-line);
+  }
+
+  .import-workspace .import-table :is(th, td) {
+    display: block;
+    width: auto;
+    padding: var(--space-1) 0;
+    border: 0;
+  }
+
+  .import-workspace .import-table td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    gap: var(--space-3);
+  }
+
+  .import-workspace .import-table td[data-label]::before {
+    color: var(--muted);
+    content: attr(data-label);
+    font-size: var(--fs-xs);
+    font-weight: 650;
+  }
+}
+
+@media print {
+  body:has(.import-workspace) .workspace {
+    background: var(--surface);
+  }
+
+  .import-workspace .import-surface,
+  .import-workspace .import-flow-card,
+  .import-workspace .import-decision {
+    box-shadow: none;
+  }
+}

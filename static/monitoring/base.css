@@ -1,13 +1,22 @@
+/* Based on Golos Text, SIL OFL 1.1. See scripts/build_webfont.py. */
+@font-face {
+  font-family: 'FinCulture Text';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('./fonts/FinCultureText.woff2') format('woff2');
+}
+
 /* Shared design tokens and document defaults. */
 :root {
-  --font-body: system-ui, -apple-system, 'Segoe UI', arial, sans-serif;
+  --font-body: 'FinCulture Text', system-ui, 'Segoe UI', arial, sans-serif;
   --font-code: ui-monospace, 'Cascadia Code', monospace;
-  --fs-xs: 12px;
+  --fs-xs: 13px;
   --fs-sm: 14px;
   --fs-base: 16px;
   --fs-lg: 18px;
   --fs-xl: 24px;
-  --fs-title: 32px;
+  --fs-title: clamp(28px, 2.5vw, 36px);
   --fs-section: 20px;
   --fs-subtitle: 22px;
   --fs-brand: 26px;
@@ -19,13 +28,13 @@
   --line-height: 1.55;
   --navy: #142840;
   --navy-deep: #102137;
-  --ink: #1c2d43;
+  --ink: #152a45;
   --muted: #526277;
   --muted-2: #5a6a80;
   --placeholder: #5f6f83;
-  --blue: #2455b4;
-  --blue-hover: #1b4495;
-  --blue-soft: #edf3ff;
+  --blue: #2058b6;
+  --blue-hover: #184588;
+  --blue-soft: #edf4ff;
   --teal: #086f62;
   --teal-soft: #eaf7f2;
   --amber: #77510e;
@@ -37,13 +46,12 @@
   --violet-soft: #f2effb;
   --surface: #fff;
   --surface-soft: #f5f8fc;
-  --bg: #f4f7fb;
-  --line: #d6dee8;
+  --bg: #f3f6fa;
+  --line: #d7e1ec;
   --control-border: #7a889c;
   --inverse: #fff;
   --inverse-muted: #c4d0df;
   --inverse-subtle: #b4c3d5;
-  --nav-active: #2a4565;
   --focus: #124d9d;
   --chart-series-1: #2455b4;
   --chart-series-2: #087b71;
@@ -56,9 +64,9 @@
   --chart-axis: var(--muted);
   --chart-grid: var(--line);
   --chart-focus: var(--focus);
-  --radius-sm: 6px;
+  --radius-sm: 8px;
   --radius: 12px;
-  --radius-lg: 16px;
+  --radius-lg: 18px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -66,7 +74,7 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
-  --sidebar-width: 272px;
+  --sidebar-width: 236px;
   --topbar-height: 56px;
   --control-height: 44px;
   --shadow: 0 2px 9px rgb(32 60 91 / 4%);
@@ -87,6 +95,8 @@ body {
   color: var(--ink);
   background: var(--bg);
   font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
+  font-synthesis: none;
   font-size: var(--fs-base);
   line-height: var(--line-height);
 }
@@ -104,7 +114,7 @@ h1 {
   font-size: var(--fs-title);
   font-weight: 650;
   line-height: 1.25;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.025em;
 }
 
 h2 {
@@ -158,7 +168,6 @@ textarea {
   outline: 3px solid var(--focus);
 }
 
-.sidebar :focus-visible,
 .login-intro :focus-visible {
   outline-color: var(--inverse);
 }

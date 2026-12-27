@@ -34,7 +34,7 @@
         <h2>Документ или текст</h2>
       </div>
       <div class="content-pad">
-        {% if can_edit %}
+        {% if can_import %}
           <form method="post" enctype="multipart/form-data">
             {% csrf_token %}{{ form.non_field_errors }}
             <div class="form-grid">
@@ -56,7 +56,7 @@
             </div>
           </form>
         {% else %}
-          <p class="help-text">Для извлечения и добавления данных нужна роль редактора.</p>
+          <p class="help-text">Для извлечения данных нужны права редактора и доступ к исходным файлам.</p>
         {% endif %}
       </div>
     </section>

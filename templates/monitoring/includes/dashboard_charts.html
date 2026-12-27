@@ -1,0 +1,57 @@
+<section class="dashboard-charts" id="charts" aria-labelledby="charts-title">
+  <h2 class="sr-only" id="charts-title">Диаграммы</h2>
+  {% if stats.observations %}
+    <details class="panel chart-builder"
+             id="chart-builder"
+             data-chart-endpoint="{% url 'monitoring:chart_data' %}"
+             data-chart-section="{{ filters.section|default:'' }}">
+      <summary class="chart-builder-toggle">Построить свои диаграммы</summary>
+      {% csrf_token %}
+      <div class="content-pad">
+        <div class="chart-builder-controls">
+          <label>
+            Вид диаграммы
+            <select id="chart-kind" name="chart_kind">
+              <option value="auto">Автоматически</option>
+              <option value="line">Динамика</option>
+              <option value="bar">Столбчатая</option>
+            </select>
+          </label>
+          <button class="button button-primary" type="button" id="build-filtered">Вся выборка</button>
+          <button class="button button-secondary" type="button" id="build-selection">
+            Отмеченные строки
+          </button>
+          <button class="text-button" type="button" id="clear-selection" hidden>Снять выделение</button>
+        </div>
+        <p class="help-text" id="chart-selection-summary" role="status"></p>
+        <div id="selected-charts"
+             class="chart-grid"
+             role="region"
+             aria-label="Построенные диаграммы"
+             tabindex="-1"></div>
+      </div>
+    </details>
+    <div id="chart-gallery">
+      {% if defer_charts %}
+        <a class="button button-secondary"
+           data-load-charts
+           href="?{% if chart_pagination_query %}{{ chart_pagination_query }}&amp;{% endif %}chart_page=1#charts">Показать диаграммы выборки</a>
+        <p class="dashboard-chart-empty" role="status"></p>
+      {% else %}
+        {% include 'monitoring/includes/chart_gallery.html' %}
+      {% endif %}
+    </div>
+  {% else %}
+    <div class="panel dashboard-empty">
+      <span class="dashboard-empty-icon" aria-hidden="true">{% icon 'trend' %}</span>
+      <h3>В этой выборке нет наблюдений</h3>
+      {% if dashboard_has_filters %}
+        <p>Измените фильтры, чтобы построить диаграммы.</p>
+        <a class="button button-secondary" href="{{ request.path }}#charts">Сбросить фильтры</a>
+      {% elif can_import %}
+        <p>Диаграммы появятся после подтверждения импорта.</p>
+        <a class="button button-primary" href="{% url 'monitoring:imports' %}">{% icon 'upload' %} Импорт данных</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>

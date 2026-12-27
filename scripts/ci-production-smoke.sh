@@ -34,7 +34,7 @@ cleanup() {
     fi
     # Backup files were created by container UID 0. This is a generated directory
     # inside RUNNER_TEMP, never the checkout or a configured server backup path.
-    if [ "$mode" = images ]; then
+    if [ "$containers_started" -eq 1 ]; then
         sudo rm -rf -- "$smoke_dir"
     else
         rm -rf -- "$smoke_dir"
@@ -56,22 +56,33 @@ compose config --quiet
 if [ "$mode" = config ]; then
     docker run --rm --env APP_DOMAIN=ci.example.org \
         --mount "type=bind,source=$smoke_dir/Caddyfile,target=/etc/caddy/Caddyfile,readonly" \
-        caddy:2.10.2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+        caddy:2.11.9-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
     echo 'Production Compose configuration and Caddy validation passed.'
-    exit 0
+    # On a PR the publish job is deliberately disabled. Exercise the exact same
+    # stack locally on the disposable runner, with no registry write or login.
+    if [ "${GITHUB_EVENT_NAME:-}" != pull_request ]; then
+        exit 0
+    fi
+    echo '::group::Build disposable application and backup images for this pull request'
+    export APP_IMAGE="$compose_project-web:ci"
+    export BACKUP_IMAGE="$compose_project-backup:ci"
+    docker build --tag "$APP_IMAGE" "$project_dir"
+    docker build --file "$project_dir/backup/Dockerfile" --tag "$BACKUP_IMAGE" "$project_dir"
+    compose pull db
+    echo '::endgroup::'
+else
+    # The publish job must use exact outputs, never a moving tag or local build.
+    case "${APP_IMAGE:-}" in
+        ghcr.io/kd170703/product@sha256:*) ;;
+        *) echo 'APP_IMAGE must be the just-built application digest.' >&2; exit 2 ;;
+    esac
+    case "${BACKUP_IMAGE:-}" in
+        ghcr.io/kd170703/product-backup@sha256:*) ;;
+        *) echo 'BACKUP_IMAGE must be the just-built backup digest.' >&2; exit 2 ;;
+    esac
+    export APP_IMAGE BACKUP_IMAGE
+    compose pull db web worker backup
 fi
-
-# Only exact outputs of this CI run are accepted; never smoke-test a moving tag.
-case "${APP_IMAGE:-}" in
-    ghcr.io/kd170703/product@sha256:*) ;;
-    *) echo 'APP_IMAGE must be the just-built application digest.' >&2; exit 2 ;;
-esac
-case "${BACKUP_IMAGE:-}" in
-    ghcr.io/kd170703/product-backup@sha256:*) ;;
-    *) echo 'BACKUP_IMAGE must be the just-built backup digest.' >&2; exit 2 ;;
-esac
-export APP_IMAGE BACKUP_IMAGE
-compose pull db web worker backup
 
 if docker run --rm --network none --entrypoint python "$APP_IMAGE" \
     -c 'import config.settings' > "$smoke_dir/missing-secret.log" 2>&1; then
@@ -106,12 +117,16 @@ containers_started=1
 compose up --detach --wait --wait-timeout=180 db web worker backup
 compose exec -T web python manage.py shell <<'PY'
 import json
+from io import BytesIO
 from pathlib import Path
 import urllib.request
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import Client
+from docx import Document
+from openpyxl import load_workbook
+from monitoring.services.exports import render_docx, render_xlsx
 
 assert settings.REQUIRE_TWO_FACTOR
 assert settings.SECURE_SSL_REDIRECT and settings.SESSION_COOKIE_SECURE
@@ -122,6 +137,15 @@ response = Client().get(
     "/accounts/login/", HTTP_HOST="ci.example.org", HTTP_X_FORWARDED_PROTO="https"
 )
 assert response.status_code == 200
+rows = [
+    dict(indicator_name="Проверка кириллицы", indicator_code="ci", unit="шт.",
+         value="0", period_label="2025 год", territory="Москва", section="statistics")
+]
+word = Document(BytesIO(render_docx(rows)))
+assert len(word.inline_shapes) == 1
+excel = load_workbook(BytesIO(render_xlsx(rows)))
+assert excel["Наблюдения"].cell(2, 6).value == 0
+print("DOCX and XLSX rendered in the application container.")
 get_user_model().objects.create_user(username="ci-backup-probe")
 probe = Path(settings.MEDIA_ROOT) / "ci-smoke.txt"
 probe.write_text("ci-smoke-success", encoding="utf-8")

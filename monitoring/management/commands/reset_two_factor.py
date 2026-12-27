@@ -1,4 +1,5 @@
 """Recovery is an explicit server operation, never a password-only web bypass."""
+
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
 from django.core.management.base import BaseCommand, CommandError

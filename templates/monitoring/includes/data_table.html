@@ -31,7 +31,7 @@
                      name="observation_ids"
                      value="{{ row.id }}"
                      id="select-observation-{{ row.id }}"
-                     aria-label="Выбрать: {{ row.indicator_name }}{% if row.answer %} · {{ row.answer }}{% endif %} · {{ row.period_label }}">
+                     aria-label="Выбрать: {{ row.indicator_name }}{% if row.answer %} · {{ row.answer }}{% endif %}{% if row.group %} · {{ row.group }}{% endif %} · {{ row.period_label }}">
               <span class="sr-only">Выбрать запись</span>
             </label>
           </td>
@@ -39,15 +39,18 @@
             <a class="indicator-link"
                href="{% url 'monitoring:observation_detail' row.id %}">{{ row.indicator_name }}</a>
             {% if row.answer %}<div class="cell-meta">{{ row.answer }}</div>{% endif %}
-            {% if row.group %}<div class="cell-meta">{{ row.group }}</div>{% endif %}
             <div class="cell-meta">
-              <span class="section-tag">{{ row.section_label }}</span>
-              {% if row.indicator_code %}{{ row.indicator_code }}{% endif %}
+              {% if row.group %}{{ row.group }} ·{% endif %}
+              {% if active == 'dashboard' %}{{ row.section_label }} ·{% endif %}
+              {{ row.indicator_code }}
             </div>
           </td>
           <td class="number-cell" data-label="Значение" role="cell">
             <strong class="{% if row.data_state != 'value' %}muted{% endif %}">{{ row.value_display }}</strong>
-            <small>{{ row.unit }}</small>
+            {% if row.data_state == 'value' %}<small>{{ row.unit }}</small>{% endif %}
+            {% if row.status == 'conflict' or row.status == 'pending' and row.data_state == 'value' %}
+              <span class="row-status badge badge-{{ row.status_class }}">{{ row.status_label }}</span>
+            {% endif %}
             {% if row.has_correction %}<span class="correction-label">Ручная поправка</span>{% endif %}
           </td>
           <td class="nowrap" data-label="Период" role="cell">{{ row.period_label|default:'Не указан' }}</td>
@@ -63,24 +66,7 @@
           <td data-label="История" role="cell">
             <a class="row-arrow"
                href="{% url 'monitoring:observation_detail' row.id %}"
-               aria-label="Открыть историю: {{ row.indicator_name }}">{% icon 'arrow-right' %}<span class="mobile-action-label">История</span></a>
-          </td>
-        </tr>
-      {% empty %}
-        <tr role="row">
-          <td colspan="7" role="cell">
-            <div class="empty-state">
-              <span class="empty-icon" aria-hidden="true">{% icon 'report' %}</span>
-              <h3>Данных пока нет</h3>
-              <p>
-                Измените фильтры или импортируйте исходный реестр.
-                <br>
-                Пропуски не заменяются нулевыми значениями.
-              </p>
-              {% if can_edit %}
-                <a class="button button-secondary" href="{% url 'monitoring:imports' %}">Импортировать данные</a>
-              {% endif %}
-            </div>
+               aria-label="История · {{ row.indicator_name }} · {{ row.period_label }}{% if row.group %} · {{ row.group }}{% endif %}">{% icon 'arrow-right' %}<span class="mobile-action-label">История</span></a>
           </td>
         </tr>
       {% endfor %}

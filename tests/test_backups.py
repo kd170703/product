@@ -260,9 +260,7 @@ if [ "$1" = '+%H:%M' ]; then cat "$MOCK_CLOCK"; else exec /bin/date "$@"; fi
         self.assertFalse(self.log.exists())
         clock.write_text("03:00")
         self.wait_until(lambda: self.log.exists() and "pg_dump" in self.log.read_text())
-        self.wait_until(
-            lambda: (status / "last_success").read_text().strip() != previous_success
-        )
+        self.wait_until(lambda: (status / "last_success").read_text().strip() != previous_success)
         time.sleep(0.12)
         self.assertIsNone(process.poll())
         self.assertEqual(self.log.read_text().splitlines().count("pg_dump"), 1)

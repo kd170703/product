@@ -8,10 +8,20 @@
       <h1>Источники и настройки</h1>
       <p class="page-description">Подключения, паспорта показателей, рубрикатор и журнал обновлений.</p>
     </div>
-    {% if can_administer %}
-      <a class="button button-primary"
-         href="{% url 'monitoring:source_create' %}">{% icon 'plus' %} Добавить источник</a>
-    {% endif %}
+    <div class="heading-actions">
+      {% if can_edit and official_count %}
+        <form method="post" action="{% url 'monitoring:refresh_official' %}">
+          {% csrf_token %}
+          <button type="submit" class="button button-primary">
+            {% icon 'refresh' %} Обновить официальные · {{ official_count }}
+          </button>
+        </form>
+      {% endif %}
+      {% if can_administer %}
+        <a class="button button-secondary"
+           href="{% url 'monitoring:source_create' %}">{% icon 'plus' %} Добавить источник</a>
+      {% endif %}
+    </div>
   </div>
   <nav class="tabs" aria-label="Настройки">
     <a class="{% if tab == 'sources' %}active{% endif %}"
@@ -21,107 +31,128 @@
   {% if tab == 'sources' %}
     <div class="source-grid">
       {% for source in sources %}
-        <section class="panel source-card">
-          <div class="source-card-heading">
-            <h3>{{ source.name }}</h3>
-            <span class="badge badge-{% if source.status == 'success' %}success{% elif source.last_error %}error{% elif source.enabled %}running{% else %}neutral{% endif %}">
-              {% if source.status == 'success' %}
-                Обновлён
-              {% elif source.last_error %}
-                Ошибка
-              {% elif source.enabled %}
-                Расписание включено
-              {% else %}
-                По запросу
-              {% endif %}
-            </span>
-          </div>
-          {% if source.publications_url %}
-            <a class="source-url"
-               href="{{ source.publications_url }}"
-               target="_blank"
-               rel="noopener noreferrer">Страница публикаций {% icon 'external' %}</a>
-          {% elif source.url %}
-            <a class="source-url"
-               href="{{ source.url }}"
-               target="_blank"
-               rel="noopener noreferrer">Открыть источник {% icon 'external' %}</a>
-          {% endif %}
-          <dl class="source-facts">
-            <div>
-              <dt>Территория</dt>
-              <dd>
-                {{ source.territory }}
-              </dd>
-            </div>
-            <div>
-              <dt>Расписание · {{ source.timezone }}</dt>
-              <dd>
-                {% if source.frequency == 'monthly' %}
-                  {{ source.schedule_day }} числа, {{ source.schedule_time|time:'H:i' }}
-                {% elif source.frequency == 'daily' %}
-                  Ежедневно, {{ source.schedule_time|time:'H:i' }}
+        {% with hold=source.import_block_reason %}
+          <section class="panel source-card" id="source-{{ source.pk }}">
+            <div class="source-card-heading">
+              <h3>{{ source.name }}</h3>
+              <span class="badge badge-{% if hold %}warning{% elif source.status == 'success' %}success{% elif source.last_error %}error{% elif source.enabled and source.frequency != 'manual' %}running{% else %}neutral{% endif %}">
+                {% if source.hold_reason %}
+                  Приостановлен
+                {% elif hold %}
+                  Нужна настройка
+                {% elif source.status == 'success' %}
+                  Обновлён
+                {% elif source.last_error %}
+                  Ошибка
+                {% elif source.enabled and source.frequency != 'manual' %}
+                  Расписание включено
                 {% else %}
                   По запросу
                 {% endif %}
-                {% if not source.enabled %}· выключено{% endif %}
-              </dd>
+              </span>
             </div>
-            <div>
-              <dt>Последняя проверка</dt>
-              <dd>
-                {{ source.last_checked|date:'d.m.Y H:i'|default:'Ещё не проверялся' }}
-              </dd>
-            </div>
-            <div>
-              <dt>Дата публикации</dt>
-              <dd>
-                {{ source.last_publication_date|date:'d.m.Y'|default:'Не указана' }}
-              </dd>
-            </div>
-            <div>
-              <dt>Последнее успешное обновление</dt>
-              <dd>
-                {{ source.last_success|date:'d.m.Y H:i'|default:'Ещё не выполнялось' }}
-              </dd>
-            </div>
-            <div>
-              <dt>Следующая проверка</dt>
-              <dd>
-                {{ source.next_due|date:'d.m.Y H:i'|default:'Не запланирована' }}
-              </dd>
-            </div>
-          </dl>
-          {% if source.hold_reason %}
-            <div class="source-error">
-              <strong>Импорт приостановлен:</strong> {{ source.hold_reason }}
-            </div>
-          {% endif %}
-          {% if not source.hold_reason and source.mapping.hold_reason %}
-            <div class="source-error">
-              <strong>Требуется настройка:</strong> {{ source.mapping.hold_reason }}
-            </div>
-          {% endif %}
-          {% if source.last_error %}
-            <div class="source-error">{{ source.last_error|truncatechars:500 }}</div>
-          {% endif %}
-          <div class="source-card-actions">
-            {% if can_edit %}
-              <form method="post"
-                    action="{% url 'monitoring:enqueue_source' source.pk %}">
-                {% csrf_token %}
-                <button class="button button-secondary button-small" type="submit">
-                  {% icon 'refresh' %} Проверить сейчас
-                </button>
-              </form>
+            {% if source.publications_url %}
+              <a class="source-url"
+                 href="{{ source.publications_url }}"
+                 target="_blank"
+                 rel="noopener noreferrer">Страница публикаций {% icon 'external' %}</a>
+            {% elif source.url %}
+              <a class="source-url"
+                 href="{{ source.url }}"
+                 target="_blank"
+                 rel="noopener noreferrer">Открыть источник {% icon 'external' %}</a>
             {% endif %}
-            {% if can_administer %}
-              <a class="text-button"
-                 href="{% url 'monitoring:source_update' source.pk %}">Настроить</a>
+            <dl class="source-facts">
+              <div>
+                <dt>Территория</dt>
+                <dd>
+                  {{ source.territory }}
+                </dd>
+              </div>
+              <div>
+                <dt>Расписание · {{ source.timezone }}</dt>
+                <dd>
+                  {% if source.frequency == 'monthly' %}
+                    {{ source.schedule_day }} числа, {{ source.schedule_time|time:'H:i' }}
+                  {% elif source.frequency == 'daily' %}
+                    Ежедневно, {{ source.schedule_time|time:'H:i' }}
+                  {% else %}
+                    По запросу
+                  {% endif %}
+                  {% if source.frequency != 'manual' %}
+                    {% if not source.enabled %}
+                      · выключено
+                    {% elif hold %}
+                      · на паузе
+                    {% endif %}
+                  {% endif %}
+                </dd>
+              </div>
+              <div>
+                <dt>Последняя проверка</dt>
+                <dd>
+                  {{ source.last_checked|date:'d.m.Y H:i'|default:'Ещё не проверялся' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Дата публикации</dt>
+                <dd>
+                  {{ source.last_publication_date|date:'d.m.Y'|default:'Не указана' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Последнее успешное обновление</dt>
+                <dd>
+                  {{ source.last_success|date:'d.m.Y H:i'|default:'Ещё не выполнялось' }}
+                </dd>
+              </div>
+              <div>
+                <dt>Следующая проверка</dt>
+                <dd>
+                  {% if hold and source.enabled and source.frequency != 'manual' %}
+                    После снятия паузы
+                  {% else %}
+                    {{ source.next_due|date:'d.m.Y H:i'|default:'Не запланирована' }}
+                  {% endif %}
+                </dd>
+              </div>
+            </dl>
+            {% if hold %}
+              <p class="help-text">{{ hold }}</p>
+            {% elif source.last_error %}
+              <div class="source-error">{{ source.last_error|truncatechars:500 }}</div>
             {% endif %}
-            <a class="text-button" href="{% url 'monitoring:imports' %}">Импорт файла</a>
-          </div>
-        </section>
+            <div class="source-card-actions">
+              {% if can_edit and not hold %}
+                <form method="post"
+                      action="{% url 'monitoring:enqueue_source' source.pk %}">
+                  {% csrf_token %}
+                  <button class="button button-secondary button-small" type="submit">
+                    {% icon 'refresh' %} Проверить сейчас
+                  </button>
+                </form>
+              {% endif %}
+              {% if can_administer %}
+                <a class="text-button"
+                   href="{% url 'monitoring:source_update' source.pk %}">Настроить</a>
+              {% endif %}
+              {% if can_import %}
+                {% if source.adapter == 'folder' %}
+                  <a class="text-button" href="{% url 'monitoring:imports' %}">Импорт файла</a>
+                {% else %}
+                  <a class="text-button"
+                     href="{% url 'monitoring:imports' %}?source={{ source.pk }}">
+                    {% if source.adapter == 'rosstat_income' %}
+                      Проверить XLSX
+                    {% else %}
+                      Импорт файла
+                    {% endif %}
+                  </a>
+                {% endif %}
+              {% endif %}
+            </div>
+          </section>
+        {% endwith %}
       {% empty %}
         <section class="panel full-width">
           <div class="empty-state">
@@ -137,10 +168,13 @@
       {% endfor %}
     </div>
     <div class="notice notice-info">
-      Расписание выполняет отдельный фоновый процесс. Открытый браузер для проверки источников не требуется. Период наблюдения берётся из публикации, а не из даты проверки.
+      Обновления выполняются в фоне, пока работает приложение. Период наблюдения берётся из публикации.
+      {% if can_administer and not show_gpt %}
+        <a href="{% url 'monitoring:gpt' %}">Подключение помощника GPT</a>
+      {% endif %}
     </div>
   {% elif tab == 'indicators' %}
-    <section class="panel">
+    <section class="panel" id="indicator-list">
       <div class="panel-heading">
         <div>
           <h2>Паспорта показателей</h2>
@@ -151,7 +185,19 @@
              href="{% url 'monitoring:indicator_create' %}">{% icon 'plus' %} Показатель</a>
         {% endif %}
       </div>
-      <div class="table-scroll">
+      <form class="inline-form content-pad" method="get" role="search">
+        <input type="hidden" name="tab" value="indicators">
+        <label>
+          Название или код
+          <input type="search" name="q" value="{{ indicator_search }}">
+        </label>
+        <button class="button button-secondary button-small">Найти</button>
+        {% if indicator_search %}<a class="text-button" href="?tab=indicators">Сбросить</a>{% endif %}
+      </form>
+      <div class="table-scroll"
+           tabindex="0"
+           role="region"
+           aria-label="Таблица показателей">
         <table class="data-table">
           <thead>
             <tr>
@@ -198,8 +244,13 @@
               <tr>
                 <td colspan="5">
                   <div class="empty-state">
-                    <h3>Реестр показателей пуст</h3>
-                    <p>Импортируйте исходный Excel или добавьте паспорт показателя.</p>
+                    {% if indicator_search %}
+                      <h3>Совпадений нет</h3>
+                      <p>Проверьте название или код показателя.</p>
+                    {% else %}
+                      <h3>Реестр показателей пуст</h3>
+                      <p>Импортируйте исходный Excel или добавьте паспорт показателя.</p>
+                    {% endif %}
                   </div>
                 </td>
               </tr>
@@ -207,6 +258,7 @@
           </tbody>
         </table>
       </div>
+      {% include 'monitoring/includes/archive_pages.html' with page=indicators anchor='indicator-list' label='Страницы паспортов показателей' %}
     </section>
   {% elif tab == 'topics' %}
     <section class="panel">
@@ -223,7 +275,10 @@
           </div>
         {% endif %}
       </div>
-      <div class="table-scroll">
+      <div class="table-scroll"
+           tabindex="0"
+           role="region"
+           aria-label="Рубрикатор">
         <table class="data-table">
           <thead>
             <tr>
@@ -262,7 +317,7 @@
       </div>
     </section>
   {% elif tab == 'issues' %}
-    <section class="panel">
+    <section class="panel" id="issue-list">
       <div class="panel-heading">
         <div>
           <h2>Расхождения и примечания</h2>
@@ -310,7 +365,12 @@
                 </details>
               {% endif %}
               {% if issue.resolved %}
-                <div class="help-text">{{ issue.resolution }}</div>
+                <div class="help-text">
+                  {% if issue.resolved_by %}
+                    {{ issue.resolved_by.username }} · {{ issue.resolved_at|date:'d.m.Y H:i' }} ·
+                  {% endif %}
+                  {{ issue.resolution }}
+                </div>
               {% elif can_edit %}
                 <form class="inline-form"
                       method="post"
@@ -335,28 +395,28 @@
             </li>
           {% endfor %}
         </ul>
-        <nav class="pagination" aria-label="Страницы замечаний">
-          {% if issue_page.has_previous %}
-            <a class="button button-secondary button-small"
-               href="?{{ issue_query }}&amp;page={{ issue_page.previous_page_number }}">{% icon 'arrow-left' %} Назад</a>
-          {% endif %}
-          <span>Страница {{ issue_page.number }} из {{ issue_page.paginator.num_pages }} · {{ issue_page.paginator.count }} замечаний</span>
-          {% if issue_page.has_next %}
-            <a class="button button-secondary button-small"
-               href="?{{ issue_query }}&amp;page={{ issue_page.next_page_number }}">Далее {% icon 'arrow-right' %}</a>
-          {% endif %}
-        </nav>
+        {% include 'monitoring/includes/archive_pages.html' with page=issues anchor='issue-list' label='Страницы замечаний' %}
       </div>
     </section>
   {% elif tab == 'logs' %}
-    <section class="panel">
+    <section class="panel" id="load-log">
       <div class="panel-heading">
         <div>
           <h2>Журнал обновлений</h2>
-          <p>Последние 100 заданий, включая повторные попытки</p>
+          {% if checking_sources %}
+            <p data-source-pending role="status">Идёт проверка. Страница обновится после её завершения.</p>
+            <a href="?tab=logs">Обновить статус</a>
+          {% else %}
+            <p>Задания и повторные попытки, начиная с последних</p>
+          {% endif %}
         </div>
+        <a class="button button-secondary"
+           href="{% url 'monitoring:dashboard' %}">Перейти к данным {% icon 'arrow-right' %}</a>
       </div>
-      <div class="table-scroll">
+      <div class="table-scroll"
+           tabindex="0"
+           role="region"
+           aria-label="Журнал обновлений">
         <table class="data-table">
           <thead>
             <tr>
@@ -415,6 +475,7 @@
           </tbody>
         </table>
       </div>
+      {% include 'monitoring/includes/archive_pages.html' with page=runs anchor='load-log' label='Страницы журнала обновлений' %}
     </section>
   {% endif %}
   {% if user.is_staff %}

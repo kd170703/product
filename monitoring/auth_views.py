@@ -1,4 +1,5 @@
 """Local TOTP enrollment. QR codes and recovery codes never leave this server."""
+
 import io
 import secrets
 import time
@@ -46,6 +47,7 @@ def admin_login(request):
     # A single authentication endpoint means the built-in admin password form
     # can never create a session that bypasses second-factor verification.
     from django.contrib.auth.views import redirect_to_login
+
     return redirect_to_login(reverse("admin:index"), reverse("login"))
 
 
@@ -61,11 +63,14 @@ def _pending_device(request):
 
 
 def _password_valid(request, form):
-    return authenticate(
-        request=request,
-        username=request.user.get_username(),
-        password=form.cleaned_data["password"],
-    ) is not None
+    return (
+        authenticate(
+            request=request,
+            username=request.user.get_username(),
+            password=form.cleaned_data["password"],
+        )
+        is not None
+    )
 
 
 @sensitive_variables("tokens")
@@ -133,8 +138,11 @@ def account_security(request):
                     get_user_model().objects.select_for_update().get(pk=request.user.pk)
                     pending = _pending_device(request)
                     verified = (
-                        verify_token(request.user, pending.persistent_id, token_form.cleaned_data["token"])
-                        if pending else None
+                        verify_token(
+                            request.user, pending.persistent_id, token_form.cleaned_data["token"]
+                        )
+                        if pending
+                        else None
                     )
                     if verified:
                         verified.confirmed = True
@@ -151,10 +159,22 @@ def account_security(request):
             recovery_form = RecoveryRegenerationForm(request.POST)
             if recovery_form.is_valid():
                 if _password_valid(request, recovery_form):
-                    model = StaticDevice if recovery_form.cleaned_data.get("otp_method") == "recovery" else TOTPDevice
-                    device = model.objects.filter(user=request.user, confirmed=True).order_by("pk").first()
+                    model = (
+                        StaticDevice
+                        if recovery_form.cleaned_data.get("otp_method") == "recovery"
+                        else TOTPDevice
+                    )
+                    device = (
+                        model.objects.filter(user=request.user, confirmed=True)
+                        .order_by("pk")
+                        .first()
+                    )
                     token = recovery_form.cleaned_data.get("otp_token", "").replace(" ", "").strip()
-                    verified = verify_token(request.user, device.persistent_id, token) if device and token else None
+                    verified = (
+                        verify_token(request.user, device.persistent_id, token)
+                        if device and token
+                        else None
+                    )
                     if verified:
                         with transaction.atomic():
                             recovery_codes = _replace_recovery_codes(request.user)

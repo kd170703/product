@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "indicators": [
+    {
+      "key": "demo-budget",
+      "name": "Учебный пример. Занятия по семейному бюджету",
+      "section": "statistics",
+      "topics": ["budget"],
+      "metric_kind": "flow",
+      "unit": "шт."
+    }
+  ],
+  "observations": [
+    {
+      "indicator_key": "demo-budget",
+      "territory": "Учебный город",
+      "period_label": "I квартал 2025",
+      "period_start": "2025-01-01",
+      "period_end": "2025-03-31",
+      "period_kind": "flow",
+      "unit": "шт.",
+      "data_state": "value",
+      "value": 0,
+      "source": {"file": "demo.json"}
+    },
+    {
+      "indicator_key": "demo-budget",
+      "territory": "Учебный город",
+      "period_label": "II квартал 2025",
+      "period_start": "2025-04-01",
+      "period_end": "2025-06-30",
+      "period_kind": "flow",
+      "unit": "шт.",
+      "data_state": "value",
+      "value": 12,
+      "source": {"file": "demo.json"}
+    },
+    {
+      "indicator_key": "demo-budget",
+      "territory": "Учебный город",
+      "period_label": "III квартал 2025",
+      "period_start": "2025-07-01",
+      "period_end": "2025-09-30",
+      "period_kind": "flow",
+      "unit": "шт.",
+      "data_state": "value",
+      "value": 18,
+      "source": {"file": "demo.json"}
+    },
+    {
+      "indicator_key": "demo-budget",
+      "territory": "Учебный город",
+      "period_label": "IV квартал 2025",
+      "period_start": "2025-10-01",
+      "period_end": "2025-12-31",
+      "period_kind": "flow",
+      "unit": "шт.",
+      "data_state": "missing",
+      "value": null,
+      "source": {"file": "demo.json"}
+    }
+  ]
+}

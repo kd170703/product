@@ -3,11 +3,11 @@
 No Django dependency. Parsing a saved file uses exactly the network import parser.
 Dates here are observation dates/periods, never the day a job happens to run.
 """
+
 from __future__ import annotations
 
 import csv
 import hashlib
-import io
 import ipaddress
 import json
 import re
@@ -23,7 +23,8 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 from openpyxl import load_workbook
-from openpyxl.utils import column_index_from_string
+
+from .reporting_series import CARDS, CARDS_PROFILE, FNS, FNS_PROFILE
 
 MAX_BYTES = 25 * 1024 * 1024
 MAX_ROWS = 50000
@@ -59,7 +60,9 @@ def validate_url(url):
     if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
         raise AdapterError("Адрес внутренней сети запрещён")
     try:
-        addresses = {a[4][0] for a in socket.getaddrinfo(host, port or (443 if p.scheme == "https" else 80))}
+        addresses = {
+            a[4][0] for a in socket.getaddrinfo(host, port or (443 if p.scheme == "https" else 80))
+        }
     except OSError as exc:
         raise AdapterError(f"Не удалось определить адрес сервера {host}") from exc
     if not addresses or any(not ipaddress.ip_address(a).is_global for a in addresses):
@@ -78,7 +81,9 @@ class _PublicRedirects(urllib.request.HTTPRedirectHandler):
 def fetch_url(url, max_bytes=MAX_BYTES, timeout=25):
     """Use inherited proxy/CA configuration; every redirect is validated."""
     validate_url(url)
-    req = urllib.request.Request(url, headers={"User-Agent": "FinancialCultureMonitor/0.1", "Accept-Encoding": "identity"})
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "FinancialCultureMonitor/0.1", "Accept-Encoding": "identity"}
+    )
     try:
         with urllib.request.build_opener(_PublicRedirects()).open(req, timeout=timeout) as response:
             validate_url(response.url)
@@ -95,9 +100,18 @@ def fetch_url(url, max_bytes=MAX_BYTES, timeout=25):
                     raise AdapterError(f"Файл превышает допустимый размер {max_bytes} байт")
                 chunks.append(chunk)
             content = b"".join(chunks)
-            return Download(content, response.url, response.headers.get("Content-Type", ""), hashlib.sha256(content).hexdigest(), response.headers.get("ETag", ""), response.headers.get("Last-Modified", ""))
+            return Download(
+                content,
+                response.url,
+                response.headers.get("Content-Type", ""),
+                hashlib.sha256(content).hexdigest(),
+                response.headers.get("ETag", ""),
+                response.headers.get("Last-Modified", ""),
+            )
     except urllib.error.HTTPError as exc:
-        raise AdapterError(f"HTTP {exc.code} от источника {urllib.parse.urlsplit(url).hostname}: {exc.reason}") from exc
+        raise AdapterError(
+            f"HTTP {exc.code} от источника {urllib.parse.urlsplit(url).hostname}: {exc.reason}"
+        ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise AdapterError(f"Ошибка загрузки {urllib.parse.urlsplit(url).hostname}: {exc}") from exc
 
@@ -118,8 +132,18 @@ def discover(source):
     direct = _attr(source, "url")
     if not page:
         raise AdapterError("Не задан адрес публикаций или файла")
-    if mapping.get("direct_only") or re.search(r"\.(xlsx?|csv|json)(?:[?#]|$)", page, re.I):
-        return [{"url": page, "title": Path(urllib.parse.urlsplit(page).path).name, "published_at": None}]
+    if mapping.get("direct_only") is True:
+        page = direct or page
+        if not direct and not re.search(r"\.(xlsx?|csv|json)(?:[?#]|$)", page, re.I):
+            raise AdapterError("Для direct_only укажите прямой адрес файла.")
+    if mapping.get("direct_only") is True or re.search(r"\.(xlsx?|csv|json)(?:[?#]|$)", page, re.I):
+        return [
+            {
+                "url": page,
+                "title": Path(urllib.parse.urlsplit(page).path).name,
+                "published_at": mapping.get("published_at"),
+            }
+        ]
     response = fetch_url(page)
     soup = BeautifulSoup(response.content, "html.parser")
     pattern = mapping.get("link_pattern")
@@ -138,11 +162,17 @@ def discover(source):
     for a in soup.find_all("a", href=True):
         url = urllib.parse.urljoin(response.url, a["href"].replace("\\", "/"))
         title = a.get_text(" ", strip=True)
-        if rx.search(urllib.parse.unquote(url)) or (adapter == "rosstat_income" and re.search(r"Среднедушевые денежные доходы населения по субъектам", title, re.I)):
+        if rx.search(urllib.parse.unquote(url)) or (
+            adapter == "rosstat_income"
+            and re.search(r"Среднедушевые денежные доходы населения по субъектам", title, re.I)
+        ):
             if adapter == "cbr_cards":
                 section = a.find_parent(class_="document-regular")
                 context = _norm(section.get_text(" ", strip=True)) if section else ""
-                if not all(word in context for word in ("расчетных", "кредитных", "карт", "территориальном")):
+                if not all(
+                    word in context
+                    for word in ("расчетных", "кредитных", "карт", "территориальном")
+                ):
                     continue
             if adapter == "fns_social" and not re.search(r"\.xlsx", url, re.I):
                 release = fetch_url(url)
@@ -152,15 +182,61 @@ def discover(source):
                 for link in release_soup.find_all("a", href=True):
                     file_url = urllib.parse.urljoin(release.url, link["href"])
                     if re.search(r"/77_5DDK_\d{8}\.xlsx", file_url, re.I):
-                        candidates.append({"url": file_url, "title": title or text[:150], "published_at": published})
+                        candidates.append(
+                            {
+                                "url": file_url,
+                                "title": title or text[:150],
+                                "published_at": published,
+                            }
+                        )
             else:
                 candidates.append({"url": url, "title": title, "published_at": None})
-    if direct and direct != page and not any(c["url"].casefold() == direct.casefold() for c in candidates):
-        candidates.append({"url": direct, "title": "Зарегистрированный файл", "published_at": mapping.get("published_at")})
+    if (
+        direct
+        and direct != page
+        and not any(c["url"].casefold() == direct.casefold() for c in candidates)
+    ):
+        candidates.append(
+            {
+                "url": direct,
+                "title": "Зарегистрированный файл",
+                "published_at": mapping.get("published_at"),
+            }
+        )
     unique = {c["url"]: c for c in candidates}
     if not unique:
-        raise AdapterError("На зарегистрированной странице не найдены подходящие публикации; проверьте структуру и правило поиска")
+        raise AdapterError(
+            "На зарегистрированной странице не найдены подходящие публикации; проверьте структуру и правило поиска"
+        )
+    if adapter == "fns_social" and mapping.get("profile") == FNS_PROFILE:
+        return _fns_releases(unique.values())
     return sorted(unique.values(), key=lambda c: c["url"])
+
+
+def _fns_releases(candidates):
+    """Keep the most recent dated revision for each income year, never sort by URL."""
+    years = {}
+    for candidate in candidates:
+        match = re.search(r"\bза (20\d{2}) год\b", _norm(candidate["title"]))
+        filename = re.search(r"/77_5ddk_(20\d{2})0101\.xlsx(?:$|[?#])", candidate["url"], re.I)
+        if not match or not filename or int(filename[1]) != int(match[1]) + 1:
+            raise AdapterError("Год в названии выпуска 5-ДДК не согласуется с именем файла.")
+        year = int(match[1])
+        if year < 2024:
+            continue
+        if not candidate.get("published_at"):
+            raise AdapterError(f"ФНС не указала дату выпуска за {year} год. Проверьте редакцию.")
+        years.setdefault(year, []).append(candidate)
+    if not years:
+        raise AdapterError("Нет проверяемых выпусков 5-ДДК начиная с 2024 года.")
+    selected = []
+    for year, releases in sorted(years.items()):
+        newest = max(c["published_at"] for c in releases)
+        latest = [c for c in releases if c["published_at"] == newest]
+        if len(latest) != 1:
+            raise AdapterError(f"Найдено несколько редакций 5-ДДК за {year} год с одной датой.")
+        selected.append({**latest[0], "report_year": year})
+    return selected
 
 
 def _publication_date(text):
@@ -169,7 +245,9 @@ def _publication_date(text):
 
 
 def _norm(value):
-    return " ".join(str("" if value is None else value).lower().replace("ё", "е").replace("\xa0", " ").split())
+    return " ".join(
+        str("" if value is None else value).lower().replace("ё", "е").replace("\xa0", " ").split()
+    )
 
 
 def _territory(value):
@@ -178,7 +256,16 @@ def _territory(value):
 
 
 def _decimal(value):
-    if value is None or _norm(value) in {"", "…", "...", "-", "—", "нет данных", "н/д", "данные отсутствуют"}:
+    if value is None or _norm(value) in {
+        "",
+        "…",
+        "...",
+        "-",
+        "—",
+        "нет данных",
+        "н/д",
+        "данные отсутствуют",
+    }:
         return None, "missing"
     if _norm(value) in {"не применимо", "неприменимо", "n/a"}:
         return None, "na"
@@ -219,7 +306,28 @@ def _record(config, value, start, end=None, kind="flow", label="", provenance=No
         raise AdapterError("Начало периода позже окончания")
     if kind not in {"stock", "flow", "cumulative"}:
         raise AdapterError("Укажите period_kind: stock, flow или cumulative")
-    return {"indicator_code": code, "value": number, "data_state": state, "unit": unit, "territory": territory, "period_start": start, "period_end": end, "period_kind": kind, "period_label": label or (start if start == end else f"{start} — {end}"), "group": "", "answer": "", "numerator": None, "denominator": None, "provenance": provenance or {}, **extra}
+    return {
+        "indicator_code": code,
+        "value": number,
+        "data_state": state,
+        "unit": unit,
+        "territory": territory,
+        "period_start": start,
+        "period_end": end,
+        "period_kind": kind,
+        "period_label": label or (start if start == end else f"{start} — {end}"),
+        "group": "",
+        "answer": "",
+        "numerator": None,
+        "denominator": None,
+        **{
+            key: config[key]
+            for key in ("question_version", "question_version_id")
+            if config.get(key) is not None
+        },
+        "provenance": provenance or {},
+        **extra,
+    }
 
 
 def _workbook(path):
@@ -243,11 +351,21 @@ def _cbr_deposits(path, config):
         if sheet_name not in w.sheetnames:
             raise AdapterError("Не найден лист «итого»; структура файла Банка России изменилась")
         s = w[sheet_name]
-        if "без учета счетов эскроу" not in _norm(s["A1"].value) or "млн руб" not in _norm(s["A1"].value):
-            raise AdapterError("Заголовок/единицы файла вкладов не соответствуют определению без эскроу, млн руб.")
+        if "без учета счетов эскроу" not in _norm(s["A1"].value) or "млн руб" not in _norm(
+            s["A1"].value
+        ):
+            raise AdapterError(
+                "Заголовок/единицы файла вкладов не соответствуют определению без эскроу, млн руб."
+            )
         if config.get("unit") != "млн руб.":
-            raise AdapterError("Единица источника вкладов — млн руб.; автоматическое преобразование не настроено")
-        rows = [r for r in range(3, s.max_row + 1) if _territory(s.cell(r, 1).value) == _territory(config.get("territory"))]
+            raise AdapterError(
+                "Единица источника вкладов — млн руб.; автоматическое преобразование не настроено"
+            )
+        rows = [
+            r
+            for r in range(3, s.max_row + 1)
+            if _territory(s.cell(r, 1).value) == _territory(config.get("territory"))
+        ]
         if len(rows) != 1:
             raise AdapterError("Территория вкладов не найдена или неоднозначна")
         result = []
@@ -256,15 +374,78 @@ def _cbr_deposits(path, config):
                 continue
             at = _iso(s.cell(2, col).value)
             cell = s.cell(rows[0], col)
-            result.append(_record(config, cell.value, at, kind="stock", label=f"На {at}", provenance={"sheet": s.title, "cell": cell.coordinate, "header_cell": s.cell(2, col).coordinate, "territory_cell": f"A{rows[0]}"}))
+            result.append(
+                _record(
+                    config,
+                    cell.value,
+                    at,
+                    kind="stock",
+                    label=f"На {at}",
+                    provenance={
+                        "sheet": s.title,
+                        "cell": cell.coordinate,
+                        "header_cell": s.cell(2, col).coordinate,
+                        "territory_cell": f"A{rows[0]}",
+                    },
+                )
+            )
         return result
     finally:
         w.close()
 
 
+def configuration_hold(adapter, config):
+    """The queue, the UI and offline parsing use the same explicit approvals."""
+    profile = config.get("profile")
+    if profile in (CARDS_PROFILE, FNS_PROFILE):
+        cards = profile == CARDS_PROFILE
+        if (
+            adapter != ("cbr_cards" if cards else "fns_social")
+            or config.get("indicator_code") != (CARDS["total"][0] if cards else FNS[0])
+            or _territory(config.get("territory")) != "москва"
+            or config.get("unit") != ("тыс. ед." if cards else "чел.")
+            or (cards and config.get("metric") != "total")
+        ):
+            return "Для проверенного ряда Москвы изменены загрузчик, код, территория или единица."
+    elif profile and adapter in {"cbr_cards", "fns_social"}:
+        return "Неизвестный профиль загрузки. Уточните определение показателя."
+    if adapter == "cbr_cards" and (
+        config.get("definition_confirmed") is not True
+        or config.get("metric") not in ("total", "debit", "credit")
+    ):
+        return (
+            "Определение карт не согласовано. Выберите все, расчётные или кредитные карты "
+            "и подтвердите выбор в настройках."
+        )
+    if adapter in ("rosstat_income", "fns_social"):
+        if config.get("structure_confirmed") is not True:
+            if adapter == "fns_social":
+                return (
+                    "Структура формы не проверена. Сверьте год, строку и графу. "
+                    "Число заявивших вычеты и число получивших их могут различаться."
+                )
+            return (
+                "Автоматическая загрузка на паузе. Для проверки выберите сохранённый XLSX "
+                "и сверьте территорию, единицы и периоды."
+            )
+        if adapter == "fns_social" and profile == FNS_PROFILE:
+            return ""
+        cells = config.get("cells")
+        if (
+            not isinstance(cells, list)
+            or not cells
+            or not all(
+                isinstance(cell, dict) and cell.get("value_cell") and cell.get("period_start")
+                for cell in cells
+            )
+        ):
+            return "Задайте список cells с адресами ячеек и периодами наблюдений."
+    return ""
+
+
 def _cbr_cards(path, config):
-    if not config.get("definition_confirmed") or config.get("metric") not in {"total", "debit", "credit"}:
-        raise AdapterError("Определение карт не согласовано: в реестре значения кредитных карт при названии «расчётные и кредитные». Подтвердите definition_confirmed и metric total/debit/credit")
+    if reason := configuration_hold("cbr_cards", config):
+        raise AdapterError(reason)
     if config.get("unit") != "тыс. ед.":
         raise AdapterError("Единица территориальной таблицы 6 — тыс. ед.")
     col = {"total": 3, "debit": 4, "credit": 5}[config["metric"]]
@@ -282,12 +463,35 @@ def _cbr_cards(path, config):
             header = s.cell(5 if col == 3 else 6, col).value
             if expected not in _norm(header):
                 raise AdapterError("Изменилась структура столбцов таблицы карт")
-            rows = [r for r in range(8, s.max_row + 1) if _territory(s.cell(r, 2).value) == _territory(config.get("territory"))]
+            rows = [
+                r
+                for r in range(8, s.max_row + 1)
+                if _territory(s.cell(r, 2).value) == _territory(config.get("territory"))
+            ]
             if len(rows) != 1:
                 raise AdapterError("Территория не найдена или неоднозначна в таблице карт")
-            cell = s.cell(rows[0], col)
             at = _iso(s["A2"].value)
-            result.append(_record(config, cell.value, at, kind="stock", label=f"На {at}", provenance={"sheet": s.title, "cell": cell.coordinate, "metric": config["metric"], "definition_confirmed": True}))
+            if at != _iso(s.title):
+                raise AdapterError("Дата в заголовке таблицы карт отличается от даты листа")
+            if config.get("profile") == CARDS_PROFILE:
+                result.extend(_issued_cards(s, rows[0], at, config))
+                continue
+            cell = s.cell(rows[0], col)
+            result.append(
+                _record(
+                    config,
+                    cell.value,
+                    at,
+                    kind="stock",
+                    label=f"На {at}",
+                    provenance={
+                        "sheet": s.title,
+                        "cell": cell.coordinate,
+                        "metric": config["metric"],
+                        "definition_confirmed": True,
+                    },
+                )
+            )
         if not result:
             raise AdapterError("Не найдены датированные листы территориальной таблицы 6")
         return result
@@ -295,13 +499,213 @@ def _cbr_cards(path, config):
         w.close()
 
 
+def _issued_cards(sheet, row, at, config):
+    headers = {
+        "C4": "количество платежных карт",
+        "C5": "всего",
+        "D6": "расчетные",
+        "E6": "кредитные",
+    }
+    if any(_norm(sheet[cell].value) != value for cell, value in headers.items()):
+        raise AdapterError("В таблице 6 изменились заголовки всех карт или их составляющих.")
+    if "эмитирован" not in _norm(sheet["A1"].value):
+        raise AdapterError("В таблице 6 нет заголовка о выпуске карт.")
+    values = {}
+    records = []
+    for metric, col in (("total", 3), ("debit", 4), ("credit", 5)):
+        cell = sheet.cell(row, col)
+        raw, state = _decimal(cell.value)
+        if state != "value":
+            raise AdapterError(f"Не заполнена ячейка {cell.coordinate} таблицы 6.")
+        # Thousand cards, so the smallest physical increment is 0.001.
+        original = Decimal(raw)
+        if not 0 <= original < 10**12:
+            raise AdapterError("Недопустимое количество выпущенных карт.")
+        amount = original.quantize(Decimal("0.001"))
+        if abs(original - amount) > Decimal("0.0000001"):
+            raise AdapterError("Значение таблицы 6 не соответствует целому числу карт.")
+        values[metric] = amount
+        records.append(
+            _record(
+                {**config, "indicator_code": CARDS[metric][0]},
+                amount,
+                at,
+                kind="stock",
+                label=f"На {at}",
+                provenance={
+                    "sheet": sheet.title,
+                    "cell": cell.coordinate,
+                    "metric": metric,
+                    "definition_confirmed": True,
+                    "profile": CARDS_PROFILE,
+                },
+            )
+        )
+    if values["total"] != values["debit"] + values["credit"]:
+        raise AdapterError(f"На {at} итог таблицы 6 не равен сумме расчётных и кредитных карт.")
+    return records
+
+
+def _fns_simplified(path, config):
+    """Read only people granted social deductions under the simplified procedure."""
+    workbook = _workbook(path)
+    try:
+        if "Титульный лист" not in workbook.sheetnames:
+            raise AdapterError("В форме 5-ДДК отсутствует титульный лист.")
+        cover = workbook["Титульный лист"]
+        year_match = re.search(
+            r"декларировании доходов физическими лицами за (20\d{2}) год", _norm(cover["B5"].value)
+        )
+        if not year_match or "5-ддк" not in _norm(cover["F8"].value):
+            raise AdapterError("Не удалось подтвердить форму 5-ДДК или налоговый год.")
+        year = int(year_match[1])
+        if year < 2024 or year != config.get("report_year", year):
+            raise AdapterError("Налоговый год 5-ДДК не соответствует выпуску.")
+        if _norm(cover["C13"].value) != "77" or _norm(cover["D13"].value) not in {
+            "город федерального значения москва",
+            "г. москва",
+            "москва",
+        }:
+            raise AdapterError("В форме 5-ДДК не подтверждена территория Москвы с кодом 77.")
+        old = year == 2024
+        sheet_name, code_col, value_col = ("Раздел 3", "D", "E") if old else ("Раздел 2", "B", "C")
+        if sheet_name not in workbook.sheetnames:
+            raise AdapterError(f"В форме 5-ДДК за {year} год отсутствует лист «{sheet_name}».")
+        sheet = workbook[sheet_name]
+        heading = _norm(sheet["A1"].value)
+        column = _norm(sheet[value_col + "3"].value)
+        year_heading = column if old else heading
+        if (
+            "налоговых вычетов в упрощенном порядке" not in heading
+            or f"по доходам {year} года" not in year_heading
+            or _norm(sheet[code_col + "3"].value) != "код строки"
+            or (
+                not old
+                and column
+                != "количество налогоплательщиков, которым предоставлены налоговые вычеты (чел.)"
+            )
+        ):
+            raise AdapterError("В 5-ДДК изменились заголовки раздела, год или единица измерения.")
+        matches = [c.row for c in sheet[code_col] if _norm(c.value) == "3050"]
+        if len(matches) != 1:
+            raise AdapterError("В разделе упрощённых вычетов нужна одна строка с кодом 3050.")
+        row = matches[0]
+        label = _norm(sheet[f"A{row}"].value)
+        # Both published formats cover the same subparagraphs of Article 219.
+        # A changed list or dropped exclusion would silently change the population.
+        references = re.findall(r"\d+(?:\.\d+)?", label)
+        scope = ["2", "3", "4", "7", "1", "219"]
+        expected = ["221.1", *scope] if old else [*scope, "221.1"]
+        if (
+            references != expected
+            or "за исключением" not in label
+            or "стоимости лекарственных препаратов" not in label
+        ):
+            raise AdapterError("Изменился состав социальных вычетов в строке 3050 формы 5-ДДК.")
+        if not all(
+            token in label
+            for token in (
+                "социальные налоговые вычеты",
+                "предоставлен",
+                "221.1",
+                "219",
+                "в упрощенном порядке",
+            )
+        ) or (
+            old
+            and not (label.startswith("количество налогоплательщиков") and label.endswith("(чел.)"))
+        ):
+            raise AdapterError("Изменилось определение получателей в строке 3050 формы 5-ДДК.")
+        cell = sheet[f"{value_col}{row}"]
+        number, state = _decimal(cell.value)
+        if state != "value" or not 0 <= Decimal(number) < 10**10 or Decimal(number) % 1:
+            raise AdapterError("В строке 3050 требуется целое число получателей вычета.")
+        return [
+            _record(
+                config,
+                number,
+                f"{year}-01-01",
+                f"{year}-12-31",
+                label=f"{year} год",
+                provenance={
+                    "sheet": sheet.title,
+                    "cell": cell.coordinate,
+                    "row_code": "3050",
+                    "profile": FNS_PROFILE,
+                    "report_year": year,
+                },
+            )
+        ]
+    finally:
+        workbook.close()
+
+
 def _wide_series(path, config, kind):
     """Explicit headers/cells for offline Rosstat/FNS; never infer unit/period."""
-    if not config.get("structure_confirmed"):
-        raise AdapterError("Структура этого источника не проверена на доступном официальном файле. Загрузите сохранённый XLSX, задайте cells и structure_confirmed=true после сверки")
-    if not config.get("cells"):
-        raise AdapterError("Задайте cells: sheet, value_cell, period_start, period_end, period_kind и period_label")
+    if reason := configuration_hold(kind, config):
+        raise AdapterError(reason)
+    if kind == "fns_social" and config.get("profile") == FNS_PROFILE:
+        return _fns_simplified(path, config)
     return _generic_xlsx(path, config)
+
+
+def table_rows(records, *, limit, header_row=1, strict_width=False):
+    """Map named columns without silently discarding data or overwriting values."""
+    header = next(records, ())
+    names = [str(x).strip() if x is not None else "" for x in header]
+    columns = {name: index for index, name in enumerate(names) if name}
+    if not columns:
+        raise AdapterError("В таблице нет заголовков столбцов.")
+    if len(columns) != sum(bool(name) for name in names):
+        raise AdapterError("Повторяющиеся имена столбцов. У каждого столбца должно быть своё имя.")
+    last = max(columns.values())
+    for number, row in enumerate(records, header_row + 1):
+        if number - header_row > limit:
+            raise AdapterError(f"В таблице больше {limit} строк. Разделите файл.")
+        if not any(value is not None and value != "" for value in row):
+            continue
+        if strict_width and len(row) <= last:
+            raise AdapterError(f"Строка {number} короче заголовка. Проверьте разделители.")
+        if any(
+            (i >= len(names) or not names[i]) and value is not None and value != ""
+            for i, value in enumerate(row)
+        ):
+            raise AdapterError(f"Строка {number} содержит данные в столбце без заголовка.")
+        yield number, {name: row[i] if i < len(row) else None for name, i in columns.items()}
+
+
+def csv_rows(path, *, limit, encoding="utf-8-sig", delimiter=None):
+    try:
+        with path.open(encoding=encoding, newline="") as stream:
+            if delimiter is None:
+                try:
+                    delimiter = csv.Sniffer().sniff(stream.readline(), delimiters=",;\t").delimiter
+                except csv.Error:
+                    delimiter = ","
+                stream.seek(0)
+            reader = csv.reader(stream, delimiter=delimiter, strict=True)
+            yield from table_rows(reader, limit=limit, strict_width=True)
+    except UnicodeDecodeError as exc:
+        raise AdapterError(f"Проверьте кодировку CSV. Ожидается {encoding}.") from exc
+    except csv.Error as exc:
+        raise AdapterError("Не удалось прочитать CSV. Проверьте кавычки и разделители.") from exc
+
+
+def read_json(path):
+    def unique_fields(pairs):
+        data = {}
+        for key, value in pairs:
+            if key in data:
+                raise AdapterError(f"Повторяется поле JSON «{key[:80]}».")
+            data[key] = value
+        return data
+
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
+    except UnicodeDecodeError as exc:
+        raise AdapterError("Сохраните JSON в кодировке UTF-8.") from exc
+    except json.JSONDecodeError as exc:
+        raise AdapterError(f"Ошибка JSON в строке {exc.lineno}, столбце {exc.colno}.") from exc
 
 
 def _generic_xlsx(path, config):
@@ -310,8 +714,12 @@ def _generic_xlsx(path, config):
         result = []
         for marker in config.get("expected_markers", []):
             marker_sheet = marker.get("sheet", config.get("sheet", w.sheetnames[0]))
-            if marker_sheet not in w.sheetnames or _norm(marker["text"]) not in _norm(w[marker_sheet][marker["cell"]].value):
-                raise AdapterError(f"Изменился контрольный заголовок/территория/единица: {marker_sheet}!{marker['cell']}")
+            if marker_sheet not in w.sheetnames or _norm(marker["text"]) not in _norm(
+                w[marker_sheet][marker["cell"]].value
+            ):
+                raise AdapterError(
+                    f"Изменился контрольный заголовок/территория/единица: {marker_sheet}!{marker['cell']}"
+                )
         if config.get("cells"):
             for spec in config["cells"]:
                 sheet = spec.get("sheet", config.get("sheet"))
@@ -324,23 +732,28 @@ def _generic_xlsx(path, config):
                     if _norm(spec["expected_header"]) not in _norm(actual):
                         raise AdapterError(f"Изменился заголовок {sheet}!{spec['header_cell']}")
                 merged = {**config, **spec}
-                result.append(_record(merged, cell.value, spec["period_start"], spec.get("period_end"), spec.get("period_kind", "flow"), spec.get("period_label", ""), {"sheet": sheet, "cell": cell.coordinate, "configured_mapping": True}))
+                result.append(
+                    _record(
+                        merged,
+                        cell.value,
+                        spec["period_start"],
+                        spec.get("period_end"),
+                        spec.get("period_kind", "flow"),
+                        spec.get("period_label", ""),
+                        {"sheet": sheet, "cell": cell.coordinate, "configured_mapping": True},
+                    )
+                )
         else:
             sheet = config.get("sheet", w.sheetnames[0])
             if sheet not in w.sheetnames:
                 raise AdapterError(f"Не найден лист {sheet}")
             s = w[sheet]
             header_row = int(config.get("header_row", 1))
-            headers = [str(c.value or "").strip() for c in s[header_row]]
-            if len(headers) != len(set(headers)) and any(headers):
-                # Empty trailing headers are harmless; duplicate populated headers aren't.
-                populated = [h for h in headers if h]
-                if len(populated) != len(set(populated)):
-                    raise AdapterError("Повторяющиеся имена столбцов")
-            rows = []
-            for cells in s.iter_rows(min_row=header_row + 1):
-                if any(c.value is not None for c in cells):
-                    rows.append(({h: c.value for h, c in zip(headers, cells) if h}, {"sheet": s.title, "row": cells[0].row}))
+            records = s.iter_rows(min_row=header_row, values_only=True)
+            rows = (
+                (row, {"sheet": s.title, "row": number})
+                for number, row in table_rows(records, header_row=header_row, limit=MAX_ROWS)
+            )
             result = _mapped_rows(rows, config)
         return _validate_records(result, config)
     finally:
@@ -351,16 +764,28 @@ def _mapped_rows(rows, config):
     mapping = config.get("fields", {})
     out = []
     for row, provenance in rows:
-        record = {k: row.get(v) for k, v in mapping.items()} if mapping else dict(row)
+        if mapping and any(name not in row for name in mapping.values()):
+            raise AdapterError("В файле нет столбца из настройки fields. Сверьте заголовки.")
+        record = {k: row[v] for k, v in mapping.items()} if mapping else dict(row)
         if config.get("territory_filter"):
             if _territory(record.get("territory")) != _territory(config["territory_filter"]):
                 continue
         merged = {**config, **{k: v for k, v in record.items() if v is not None}}
         if not merged.get("period_start"):
             raise AdapterError("Не задан период; дата загрузки не заменяет дату наблюдения")
+        if "value" not in record and record.get("data_state") not in ("missing", "na"):
+            raise AdapterError("В записи нет поля value. Проверьте соответствие столбцов.")
         value = record.get("value")
-        r = _record(merged, value, merged["period_start"], merged.get("period_end"), merged.get("period_kind", "flow"), merged.get("period_label", ""), provenance)
-        for key in ("group", "answer", "question_version", "base"):
+        r = _record(
+            merged,
+            value,
+            merged["period_start"],
+            merged.get("period_end"),
+            merged.get("period_kind", "flow"),
+            merged.get("period_label", ""),
+            provenance,
+        )
+        for key in ("group", "answer", "base"):
             if record.get(key) is not None:
                 r[key] = str(record[key])
         for key in ("numerator", "denominator"):
@@ -368,6 +793,10 @@ def _mapped_rows(rows, config):
                 r[key], state = _decimal(record[key])
                 if state != "value":
                     r[key] = None
+        if record.get("data_state") not in (None, "", "missing", "na", "value"):
+            raise AdapterError("Неизвестный статус значения.")
+        if record.get("data_state") == "value" and r["value"] is None:
+            raise AdapterError("Для статуса value необходимо число.")
         if record.get("data_state") in {"missing", "na"}:
             if r["value"] is not None:
                 raise AdapterError("Статус отсутствующих данных несовместим с числом")
@@ -379,11 +808,26 @@ def _mapped_rows(rows, config):
 def _validate_records(records, config):
     seen = set()
     for r in records:
-        if config.get("territory") and _territory(r["territory"]) != _territory(config["territory"]):
+        if config.get("territory") and _territory(r["territory"]) != _territory(
+            config["territory"]
+        ):
             raise AdapterError("Территория записи не соответствует настройке источника")
         if config.get("unit") and r["unit"] != config["unit"]:
             raise AdapterError("Единица записи не соответствует настройке источника")
-        key = tuple(str(r.get(k, "")) for k in ("indicator_code", "territory", "period_start", "period_end", "period_kind", "group", "answer", "question_version"))
+        key = tuple(
+            str(r.get(k, ""))
+            for k in (
+                "indicator_code",
+                "territory",
+                "period_start",
+                "period_end",
+                "period_kind",
+                "group",
+                "answer",
+                "question_version",
+                "question_version_id",
+            )
+        )
         if key in seen:
             raise AdapterError("Дубли наблюдений внутри загружаемого файла")
         seen.add(key)
@@ -409,20 +853,26 @@ def parse_file(path, adapter, config):
     elif adapter == "xlsx":
         records = _generic_xlsx(path, config)
     elif adapter == "json":
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = read_json(path)
         if isinstance(data, dict):
             data = data.get(config.get("records_key", "records"))
-        if not isinstance(data, list) or len(data) > MAX_ROWS or not all(isinstance(r, dict) for r in data):
+        if (
+            not isinstance(data, list)
+            or len(data) > MAX_ROWS
+            or not all(isinstance(r, dict) for r in data)
+        ):
             raise AdapterError("JSON должен содержать массив записей (не более 50000)")
         records = _mapped_rows([(r, {"row": i + 1}) for i, r in enumerate(data)], config)
     elif adapter == "csv":
-        with path.open(encoding=config.get("encoding", "utf-8-sig"), newline="") as stream:
-            reader = csv.DictReader(stream, delimiter=config.get("delimiter", ";"))
-            rows = []
-            for i, row in enumerate(reader, 2):
-                if i > MAX_ROWS:
-                    raise AdapterError("Слишком много строк CSV")
-                rows.append((row, {"row": i}))
+        rows = (
+            (row, {"row": i})
+            for i, row in csv_rows(
+                path,
+                limit=MAX_ROWS,
+                encoding=config.get("encoding", "utf-8-sig"),
+                delimiter=config.get("delimiter"),
+            )
+        )
         records = _mapped_rows(rows, config)
     else:
         raise AdapterError(f"Неизвестный адаптер: {adapter}")
@@ -432,8 +882,64 @@ def parse_file(path, adapter, config):
 
 
 PILOT_SOURCES = [
-    {"name": "Банк России · вклады без эскроу · Москва", "url": "https://www.cbr.ru/vfs/statistics/banksector/borrowings/02_27_dep_ind_excluding_escrow.xlsx", "publications_url": "https://www.cbr.ru/statistics/bank_sector/sors/", "adapter": "cbr_deposits", "territory": "Москва", "unit": "млн руб.", "mapping": {"indicator_code": "cbr_deposits_moscow", "territory": "Москва", "unit": "млн руб.", "sheet": "итого"}},
-    {"name": "Банк России · карты, таблица 6 · требуется согласование", "url": "", "publications_url": "https://www.cbr.ru/statistics/nps/psrf/", "adapter": "cbr_cards", "territory": "Москва", "unit": "тыс. ед.", "mapping": {"indicator_code": "cbr_cards_moscow", "territory": "Москва", "unit": "тыс. ед.", "definition_confirmed": False, "metric": "", "hold_reason": "В реестре название всех карт, но числа соответствуют кредитным. Выберите total/debit/credit и подтвердите определение."}},
-    {"name": "Росстат · среднедушевые денежные доходы · Москва", "url": "", "publications_url": "https://rosstat.gov.ru/folder/13397", "adapter": "rosstat_income", "territory": "Москва", "unit": "руб./мес.", "mapping": {"indicator_code": "rosstat_income_moscow", "territory": "Москва", "unit": "руб./мес.", "structure_confirmed": False, "cells": [], "hold_reason": "Сервер Росстата возвращает HTTP503. Требуется официальный XLSX для проверки структуры и раздельных квартальных/годовых периодов."}},
-    {"name": "ФНС · социальные вычеты 5-ДДК · Москва", "url": "", "publications_url": "https://www.nalog.gov.ru/rn77/related_activities/statistics_and_analytics/forms/5ddk/", "adapter": "fns_social", "territory": "Москва", "unit": "чел.", "mapping": {"indicator_code": "fns_social_moscow", "territory": "Москва", "unit": "чел.", "structure_confirmed": False, "cells": [], "hold_reason": "Индекс выпусков доступен, файл Москвы HTTP403. Нужен сохранённый официальный XLSX и сверка строки числа налогоплательщиков, а не суммы вычетов."}},
+    {
+        "name": "Банк России · вклады без эскроу · Москва",
+        "url": "https://www.cbr.ru/vfs/statistics/banksector/borrowings/02_27_dep_ind_excluding_escrow.xlsx",
+        "publications_url": "https://www.cbr.ru/statistics/bank_sector/sors/",
+        "adapter": "cbr_deposits",
+        "territory": "Москва",
+        "unit": "млн руб.",
+        "mapping": {
+            "indicator_code": "cbr_deposits_moscow",
+            "territory": "Москва",
+            "unit": "млн руб.",
+            "sheet": "итого",
+        },
+    },
+    {
+        "name": "Банк России · карты, таблица 6 · Москва",
+        "url": "",
+        "publications_url": "https://www.cbr.ru/statistics/nps/psrf/",
+        "adapter": "cbr_cards",
+        "territory": "Москва",
+        "unit": "тыс. ед.",
+        "mapping": {
+            "indicator_code": CARDS["total"][0],
+            "profile": CARDS_PROFILE,
+            "territory": "Москва",
+            "unit": "тыс. ед.",
+            "definition_confirmed": True,
+            "metric": "total",
+        },
+    },
+    {
+        "name": "Росстат · среднедушевые денежные доходы · Москва",
+        "url": "",
+        "publications_url": "https://rosstat.gov.ru/folder/13397",
+        "adapter": "rosstat_income",
+        "territory": "Москва",
+        "unit": "руб./мес.",
+        "mapping": {
+            "indicator_code": "rosstat_income_moscow",
+            "territory": "Москва",
+            "unit": "руб./мес.",
+            "structure_confirmed": False,
+            "cells": [],
+        },
+    },
+    {
+        "name": "ФНС · социальные вычеты 5-ДДК · Москва",
+        "url": "",
+        "publications_url": "https://www.nalog.gov.ru/rn77/related_activities/statistics_and_analytics/forms/5ddk/",
+        "adapter": "fns_social",
+        "territory": "Москва",
+        "unit": "чел.",
+        "mapping": {
+            "indicator_code": FNS[0],
+            "profile": FNS_PROFILE,
+            "territory": "Москва",
+            "unit": "чел.",
+            "structure_confirmed": True,
+        },
+    },
 ]
