@@ -358,6 +358,18 @@ def _value_with_unit(row):
     return value + ("" if row["unit"] == "%" else " ") + row["unit"]
 
 
+def _fintest_count(row):
+    """Keep an exact zero while stripping database-scale trailing zeros for Word."""
+    from .presentation import grouped_number
+
+    count = row.get("denominator")
+    if count in (None, ""):
+        count = (row.get("provenance") or {}).get("answer_count", row.get("answer_count"))
+    if count in (None, ""):
+        return ""
+    return grouped_number(display_value({"data_state": "value", "value": count}))
+
+
 def _source_reference(paragraph, row):
     _add_hyperlink(
         paragraph, row["source_name"] or row["source_url"] or "Исходный файл", row["source_url"]
@@ -431,14 +443,7 @@ def _fill_content_cell(cell, rows, section_code):
                 cell.add_paragraph(answer + " — " + _value_with_unit(row))
     elif section_code == "fintest":
         for row in rows:
-            denominator = row.get("denominator")
-            if denominator in (None, ""):
-                denominator = row.get("provenance", {}).get("answer_count", row.get("answer_count"))
-            count = (
-                display_value({"value": denominator, "data_state": "value"})
-                if denominator not in (None, "")
-                else "количество не указано"
-            )
+            count = _fintest_count(row) or "количество не указано"
             label = row["period_label"]
             if repeated[(label, row["answer"])] > 1:
                 label += " · " + (row["source_name"] or "Источник")

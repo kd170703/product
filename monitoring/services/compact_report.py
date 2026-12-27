@@ -10,12 +10,12 @@ from .exports import (
     SECTION_NAMES,
     _add_hyperlink,
     _filters_description,
+    _fintest_count,
     _indicator_groups,
     _period_key,
     _value_with_unit,
     report_period_label,
 )
-from .presentation import grouped_number
 from .reporting_series import CARDS
 
 INK = "172F47"
@@ -136,13 +136,9 @@ def add_tables(doc, rows, topics, filters, metadata):
                     SECTION_NAMES.get(row["section"], "") if row["section"] != "statistics" else "",
                 ]
                 if row["section"] == "fintest":
-                    count = row.get("denominator")
-                    if count in (None, ""):
-                        count = row["provenance"].get("answer_count", row.get("answer_count"))
+                    count = _fintest_count(row)
                     detail.append(
-                        "Прохождений — " + grouped_number(str(count))
-                        if count not in (None, "")
-                        else "Число прохождений не указано"
+                        "Прохождений — " + count if count else "Число прохождений не указано"
                     )
                 if any(detail):
                     desc.add_run("\n" + " · ".join(filter(None, detail))).font.size = Pt(10.5)

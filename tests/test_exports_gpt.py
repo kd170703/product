@@ -504,6 +504,37 @@ class ExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_snapshot([row], word_layout="unsupported")
 
+    def test_word_formats_fintest_counts_before_grouping_digits(self):
+        from docx import Document
+
+        for count, fallback, expected in (
+            ("100.00000000", None, "100"),
+            ("12345.00000000", None, "12\xa0345"),
+            ("0.00000000", 17, "0"),
+            (None, "1200.00000000", "1\xa0200"),
+        ):
+            row = dict(
+                self.rows[0],
+                section="fintest",
+                denominator=count,
+                provenance={"answer_count": fallback},
+                value="25",
+                unit="%",
+                topics=["money"],
+            )
+            for layout in ("compact", "full"):
+                with self.subTest(layout=layout, count=count):
+                    snapshot = build_snapshot([row], word_layout=layout)
+                    doc = Document(io.BytesIO(render_docx(snapshot["rows"], metadata=snapshot)))
+                    text = " ".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
+                    self.assertIn(
+                        f"Прохождений — {expected}"
+                        if layout == "compact"
+                        else f"— {expected} / 25%",
+                        text,
+                    )
+                    self.assertNotIn(".00", text)
+
     def test_word_cards_keep_total_and_both_components_visible(self):
         from monitoring.services.exports import _word_chart_rows
         from monitoring.services.charts import build_chart_specs
