@@ -117,6 +117,35 @@ class ExportTests(unittest.TestCase):
         self.assertIn("Москва, B7", sheet.cell(2, 21).value)
         self.assertEqual(book["Сводка"].cell(3, 2).value, 3)
 
+    def test_excel_summary_prints_on_one_page_and_data_filters_keep_the_exact_numbers(self):
+        from openpyxl import load_workbook
+        from monitoring.services.reporting_series import CARDS
+
+        rows = [
+            dict(
+                self.rows[0],
+                indicator_code=CARDS["total"][0],
+                value="72631.082",
+                period_kind="stock",
+            ),
+            dict(self.rows[0], value="100.00000000", denominator="10321.00000000"),
+            dict(self.rows[0], value="0.00000123", unit="%"),
+        ]
+        book = load_workbook(io.BytesIO(render_xlsx(rows)))
+        summary = book["Сводка"]
+        self.assertIsNone(summary.auto_filter.ref)
+        self.assertEqual(summary.page_setup.fitToWidth, 1)
+        self.assertIn("расчётные и кредитные", summary["B14"].value)
+        self.assertIn("не складываются", summary["B15"].value)
+        data = book["Наблюдения"]
+        self.assertEqual(data.freeze_panes, "A2")
+        self.assertEqual(data.auto_filter.ref, "A1:AB4")
+        self.assertEqual(data["F2"].number_format, "#,##0.000")
+        self.assertEqual(data["F3"].number_format, "#,##0")
+        self.assertEqual(data["Q3"].number_format, "#,##0")
+        self.assertEqual(data["F4"].number_format, "#,##0.00000000")
+        self.assertEqual(data["F4"].value, 0.00000123)
+
     def test_excel_does_not_rescan_worksheet_dimensions_per_observation(self):
         from openpyxl import load_workbook
         from openpyxl.worksheet.worksheet import Worksheet

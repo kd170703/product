@@ -747,8 +747,7 @@ def render_docx(rows, filters=None, metadata=None):
 
 def render_xlsx(rows, filters=None, metadata=None):
     from openpyxl import Workbook
-    from openpyxl.styles import Font, Alignment
-    from openpyxl.utils import get_column_letter
+    from .excel_style import format_workbook
 
     rows = [normalize_row(row) for row in rows]
     filters, metadata = filters or {}, metadata or {}
@@ -911,24 +910,7 @@ def render_xlsx(rows, filters=None, metadata=None):
             parts = [text[i : i + 16000] for i in range(0, len(text), 16000)]
             for number, part in enumerate(parts, 1):
                 meta.append([f"{key} [{number}/{len(parts)}]", part])
-    header_font = Font(name="Calibri", bold=True)
-    wrapped = Alignment(wrap_text=True, vertical="top")
-    for sheet in wb:
-        sheet.freeze_panes = "A2"
-        sheet.auto_filter.ref = sheet.dimensions
-        widths = [13] * sheet.max_column
-        for record in sheet.iter_rows():
-            for index, cell in enumerate(record):
-                if cell.row == 1:
-                    cell.font = header_font
-                cell.alignment = wrapped
-                if widths[index] < 55 and cell.value is not None:
-                    widths[index] = max(widths[index], min(55, len(str(cell.value)) + 2))
-                # Avoid workbook formula injection from labels/documents.
-                if cell.data_type == "f":
-                    cell.data_type = "s"
-        for col, width in enumerate(widths, start=1):
-            sheet.column_dimensions[get_column_letter(col)].width = width
+    format_workbook(wb, rows)
     output = io.BytesIO()
     wb.save(output)
     return output.getvalue()
